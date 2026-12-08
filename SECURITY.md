@@ -1,0 +1,28 @@
+# Security policy
+
+The code here runs real communities, where real players play. A security problem in it can let someone cheat, get around
+a ban, take over an account or an admin page, or take a server down, so please report it privately and give us the
+chance to fix it first.
+
+## Please don't
+
+- open a public issue or pull request about it,
+- post it in a Discord channel, on social media or in a video,
+- test it against other people's accounts or communities, or keep using it after you've confirmed it works,
+- run denial-of-service tests against anyone's servers.
+
+## How to report
+
+Open the **Security** tab of this repository and choose **Report a vulnerability** (only the maintainers can see it),
+or message a maintainer directly and say you have a security report.
+
+Include what it affects (backend, server machine, launcher, QLClient.dll), how to reproduce it, and what someone could do
+with it. We answer within a few days.
+
+## For hosts
+
+- Your admin page is as safe as your admin passwords: use long ones, one per admin.
+- The first admin account is made on the backend's own PC, or from another PC with the setup code the installer shows.
+  Make it right after installing.
+- Before opening your server to the internet, follow [Before you go public](SELF-HOSTING.md#6-before-you-go-public).
+- Keep `backend/data` and `agent/data` private: they hold players' sessions and your server machine key.

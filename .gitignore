@@ -1,0 +1,9 @@
+backend/data/
+agent/data/
+client/out/
+launcher/bin/
+launcher/obj/
+dist/
+*.log
+*.obj
+runtime/

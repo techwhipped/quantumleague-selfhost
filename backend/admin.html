@@ -1,0 +1,381 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantum League Admin</title>
+<link rel="icon" href="/admin/mark.png">
+<style>
+/* Quantum League Revival design system (shared with the launcher, launcher/src/Ui.cs): near-black slate, one orange accent for actions,
+   cyan for live signals, uppercase spaced labels, hairlines instead of boxes. Spacing steps: 4 8 12 16 20 24 32 40. Cards (strip, lanes, tables, panels) share one 20px inner gutter. */
+:root {
+  --bg: #0a0d12; --bg2: #0e131a; --panel: rgba(18,24,33,.85); --raise: #1d2733; --hover: rgba(255,255,255,.04);
+  --line: #1f2a36; --line2: #2b3846; --text: #eef2f6; --text2: #a9b6c4; --text3: #6c7a89;
+  --accent: #ff8a1f; --accent-grad: linear-gradient(135deg, #ffa13a, #ff7a12); --accent-ink: #140a02; --accent-soft: rgba(255,138,31,.15); --accent-text: #ffa552;
+  --live: #4cc9f0; --live-soft: rgba(76,201,240,.13); --good: #38d27a; --good-soft: rgba(56,210,122,.13); --warn: #f5c542; --warn-soft: rgba(245,197,66,.15); --bad: #ff5d5d; --bad-soft: rgba(255,93,93,.15);
+  --r: 10px; --font: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+button, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hide { display: none !important; }
+svg.i { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.label { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--text3); }
+.num { font-variant-numeric: tabular-nums; }
+.dim { color: var(--text3); } .t2 { color: var(--text2); }
+
+/* ===== shell: top bar, rail, page, status bar ===== */
+.app { display: grid; grid-template-columns: 220px minmax(0, 1fr); grid-template-rows: 60px minmax(0, 1fr) 34px; min-height: 100vh; }
+header { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; padding: 0 40px 0 24px; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, var(--bg2), var(--bg) 60%); position: sticky; top: 0; z-index: 10; }
+header .logo { height: 34px; }
+header .who { display: flex; flex-direction: column; line-height: 1.2; border-left: 1px solid var(--line2); padding-left: 20px; gap: 2px; }
+header .who b { font-size: 14.5px; }
+header .live { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--text2); font-size: 12.5px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); display: inline-block; flex: none; }
+.dot.live { background: var(--live); box-shadow: 0 0 0 3px var(--live-soft); animation: pulse 2.4s ease-in-out infinite; }
+.dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); } .dot.idle { background: var(--text3); }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px transparent; } }
+@media (prefers-reduced-motion: reduce) { .dot.live { animation: none; } * { transition: none !important; animation: none !important; } }
+nav { border-right: 1px solid var(--line); padding: 12px 12px 16px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: 60px; height: calc(100vh - 94px); }
+nav .group { margin: 16px 12px 4px; }
+nav .group ~ .group { margin-top: 24px; }
+nav button { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; color: var(--text2); padding: 10px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13.5px; text-align: left; position: relative; transition: background .14s, color .14s; }
+nav button:hover { background: var(--hover); color: var(--text); }
+nav button[aria-current="page"] { background: var(--raise); color: var(--text); }
+nav button[aria-current="page"]::before { content: ""; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--accent); }
+nav .count { margin-left: auto; font-size: 11.5px; font-weight: 700; color: var(--live); }
+nav .foot { margin-top: auto; }
+main { min-width: 0; padding: 32px 40px 48px; }
+.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; max-width: 1680px; margin: 0 auto; animation: in .18s ease-out; }
+@keyframes in { from { opacity: 0; transform: translateY(4px); } }
+.status { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; padding: 0 40px 0 24px; white-space: nowrap; overflow: hidden; border-top: 1px solid var(--line); background: var(--bg); font-size: 12px; color: var(--text2); position: sticky; bottom: 0; }
+.status b { color: var(--text); } .status .sep { width: 1px; height: 14px; background: var(--line2); }
+
+/* ===== type and parts ===== */
+.head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.head h1 { margin: 4px 0 0; line-height: 1.25; font-size: 28px; font-weight: 900; letter-spacing: -.01em; }
+.head p { margin: 6px 0 0; color: var(--text2); }
+.kicker { color: var(--accent-text); }
+.section { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; min-height: 20px; }
+.section::after { content: ""; flex: 1; height: 1px; background: var(--line); order: 1; }
+.section .label { order: 0; } .section > :not(.label) { order: 2; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 20px 20px 24px; min-width: 0; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 32px; align-items: start; }
+.grid2 > * { min-width: 0; }
+
+/* stat strip: numbers separated by hairlines, not boxes */
+.strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.strip > div { padding: 20px 20px 18px; border-left: 1px solid var(--line); } .strip > div:first-child { border-left: 0; }
+.strip b { display: block; font-size: 30px; font-weight: 900; line-height: 1.15; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+@media (max-width: 1100px) { .strip { grid-template-columns: repeat(3, 1fr); } .strip > div:nth-child(4) { border-left: 0; } .strip > div:nth-child(n+4) { border-top: 1px solid var(--line); } }
+
+/* live lanes: one column per mode, compact match rows */
+.lanes { display: grid; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.lane { border-left: 1px solid var(--line); padding: 20px; min-width: 0; } .lane:first-child { border-left: 0; }
+.lane-h { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; column-gap: 10px; row-gap: 2px; }
+.lane-h svg.i { color: var(--accent-text); width: 16px; height: 16px; }
+.lane-h b { font-size: 14px; white-space: nowrap; }
+.lane-h .n { grid-column: 2; font-size: 12px; color: var(--text3); font-weight: 600; white-space: nowrap; }
+.lane-h .n em { font-style: normal; color: var(--live); }
+.m { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; display: grid; gap: 6px; }
+.m .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.m .map { font-weight: 700; font-size: 13.5px; }
+.vs i { font-style: normal; color: var(--text3); margin: 0 8px; font-size: 12px; }
+.m .vs { font-size: 13px; line-height: 1.45; }
+.vs + .tag { margin-left: 12px; }
+.m .meta { font-size: 11.5px; color: var(--text3); }
+.m .acts { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; opacity: 0; transition: opacity .14s; }
+.m:hover .acts, .m:focus-within .acts { opacity: 1; }
+@media (hover: none) { .m .acts { opacity: 1; } }
+.in { color: var(--good); } .out { color: var(--bad); text-decoration: line-through; } .wait { color: var(--text2); }
+.empty { color: var(--text3); font-size: 12.5px; }
+@media (max-width: 1250px) { .lanes { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)) !important; } .lane { border-left: 0; border-top: 1px solid var(--line); } .lane:first-child { border-top: 0; } }
+
+.tag { display: inline-flex; align-items: center; gap: 6px; border-radius: 4px; padding: 1px 8px; font-size: 11px; font-weight: 700; white-space: nowrap; letter-spacing: .02em; }
+.tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tag.good { background: var(--good-soft); color: var(--good); } .tag.warn { background: var(--warn-soft); color: var(--warn); } .tag.bad { background: var(--bad-soft); color: var(--bad); }
+.tag.live { background: var(--live-soft); color: var(--live); } .tag.accent { background: var(--accent-soft); color: var(--accent-text); } .tag.idle { background: var(--raise); color: var(--text3); }
+
+.tbl { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); overflow-x: auto; }
+.tbl > .empty { padding: 20px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--text3); padding: 14px 12px 12px; border-bottom: 1px solid var(--line2); white-space: nowrap; }
+td { padding: 14px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th:first-child, td:first-child { padding-left: 20px; } th:last-child, td:last-child { padding-right: 20px; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr { transition: background .12s; } tbody tr:hover { background: var(--hover); }
+td.r, th.r { text-align: right; }
+.who-cell { display: flex; align-items: center; gap: 12px; }
+.av { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 11px; flex: none; }
+
+.btn { height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line2); background: var(--raise); cursor: pointer; font-weight: 600; font-size: 12.5px; transition: border-color .14s, background .14s; white-space: nowrap; }
+.btn:hover { border-color: var(--text3); }
+.btn.main { background: var(--accent-grad); border: 0; color: var(--accent-ink); font-weight: 800; height: 38px; padding: 0 18px; font-size: 13.5px; }
+.btn.main:hover { filter: brightness(1.07); }
+.btn.bad { color: var(--bad); } .btn.quiet { background: none; border-color: transparent; color: var(--text2); } .btn.quiet:hover { color: var(--text); }
+.acts { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+input, textarea { width: 100%; background: #0d1218; border: 1px solid var(--line2); border-radius: 6px; padding: 9px 12px; transition: border-color .14s; }
+input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+input[type=checkbox] { width: auto; accent-color: var(--accent); }
+label.f { display: grid; gap: 8px; margin-bottom: 20px; } label.f > span { font-size: 12.5px; font-weight: 600; color: var(--text2); }
+label.check { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+code { background: #0d1218; border: 1px solid var(--line2); padding: 3px 8px; border-radius: 5px; overflow-wrap: anywhere; font-size: 12.5px; }
+.search { width: 260px; }
+
+/* sign in */
+.gate { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+.gate .art { background: linear-gradient(90deg, rgba(10,13,18,.15) 0%, rgba(10,13,18,.35) 70%, var(--bg)), url(/admin/hero.png) center / cover; }
+.gate form { align-self: center; justify-self: center; width: min(400px, 90vw); display: grid; gap: 16px; }
+.gate h1 { margin: 0; font-size: 34px; font-weight: 900; }
+@media (max-width: 860px) { .gate { grid-template-columns: 1fr; } .gate .art { display: none; } .app { grid-template-columns: 1fr; } nav { position: static; height: auto; flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line); } nav .group, nav .foot { display: none; } nav button { width: auto; } main { padding: 24px 16px 32px; } header, .status { padding: 0 16px; } .page { gap: 24px; } .strip { grid-template-columns: repeat(2, 1fr); } }
+
+#msg { position: fixed; right: 20px; bottom: 50px; max-width: 420px; background: #141a22; border: 1px solid var(--line2); border-left: 3px solid var(--accent); border-radius: 8px; padding: 11px 16px; z-index: 20; box-shadow: 0 12px 32px rgba(0,0,0,.4); }
+dialog { background: var(--bg2); color: var(--text); border: 1px solid var(--line2); border-radius: 12px; padding: 24px; width: min(460px, 92vw); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
+dialog::backdrop { background: rgba(5,7,10,.7); }
+dialog h2 { margin: 0; font-size: 19px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-dash" viewBox="0 0 24 24"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM14 4v4h6V4zM4 20h6v-3H4z"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M9 11.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.8a3.4 3.4 0 0 1 0 6.4M18.5 14.8c1.6.8 2.7 2.5 3 5.2"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12a7 7 0 0 0 .1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6A7 7 0 0 0 19 12z"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM4 21c1-4 4.2-6 8-6s7 2 8 6"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M9 20h6M10 17h4"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></symbol>
+  <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3"/></symbol>
+</svg>
+
+<div class="gate hide" id="gate">
+  <form id="loginForm">
+    <img src="/admin/logo.png" alt="Quantum League Revival" style="width:220px">
+    <div><div class="label kicker" id="gKick">Admin</div><h1 id="gTitle">Run your league</h1><p class="t2" style="margin:6px 0 0" id="gSub">Sign in with your admin account.</p></div>
+    <div id="gFields">
+      <label class="f hide" id="setupRow"><span>Setup code <span class="dim">(the installer showed it at the end)</span></span><input id="setup" autocomplete="off" maxlength="20" placeholder="XXXX-XXXX-XXXX"></label>
+      <label class="f"><span>Username</span><input id="un" autocomplete="username" autofocus maxlength="32"></label>
+      <label class="f"><span>Password</span><input type="password" id="pw" autocomplete="current-password" maxlength="200"></label>
+      <label class="f hide" id="pw2Row"><span>Password again</span><input type="password" id="pw2" autocomplete="new-password" maxlength="200"></label>
+    </div>
+    <button class="btn main" style="width:100%" id="gGo">Sign in</button>
+  </form>
+  <div class="art"></div>
+</div>
+
+<div class="app hide" id="app">
+  <header>
+    <img class="logo" src="/admin/logo.png" alt="Quantum League Revival">
+    <div class="who"><span class="label">Admin</span><b id="cname"></b></div>
+    <div class="live" id="headLive"></div>
+  </header>
+  <nav>
+    <div class="label group">League</div>
+    <button data-page="dash"><svg class="i"><use href="#i-dash"/></svg>Overview</button>
+    <button data-page="matches"><svg class="i"><use href="#i-live"/></svg>Live matches<span class="count" id="nMatches"></span></button>
+    <button data-page="history"><svg class="i"><use href="#i-clock"/></svg>Results</button>
+    <div class="label group">Manage</div>
+    <button data-page="players"><svg class="i"><use href="#i-users"/></svg>Players</button>
+    <button data-page="servers"><svg class="i"><use href="#i-server"/></svg>Server machines</button>
+    <button data-page="settings"><svg class="i"><use href="#i-gear"/></svg>Settings</button>
+    <div class="foot"><button id="out"><svg class="i"><use href="#i-out"/></svg>Sign out</button></div>
+  </nav>
+  <main><div id="content"></div></main>
+  <div class="status" id="status"></div>
+</div>
+
+<dialog id="dlg"><form method="dialog" id="dlgForm" style="display:grid;gap:14px"></form></dialog>
+<div id="msg" class="hide" role="status"></div>
+
+<script>
+const $ = (id) => document.getElementById(id), esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const icon = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
+let token = sessionStorage.qlAdmin || '', data = null, accounts = { me: '', admins: [] }, firstRun = false, setup = /^#setup=(.+)/.exec(location.hash)?.[1] || '', page = setup ? 'dash' : location.hash.slice(1) || 'dash', msgTimer, editing = false, find = '', drawnPage = '';
+const say = (t) => { $('msg').textContent = t; $('msg').classList.remove('hide'); clearTimeout(msgTimer); msgTimer = setTimeout(() => $('msg').classList.add('hide'), 8000); };
+async function api(what, body = {}) {
+  const r = await fetch('/api/admin/' + what, { method: 'POST', body: JSON.stringify(body), headers: { Authorization: 'Bearer ' + token } }), j = await r.json();
+  if (r.status === 401 && what !== 'login') { token = ''; delete sessionStorage.qlAdmin; show(); }
+  if (!r.ok) throw new Error(j.error || 'Something went wrong.');
+  return j;
+}
+const show = () => { $('gate').classList.toggle('hide', !!token); $('app').classList.toggle('hide', !token); if (!token) gate(); };
+// the sign-in screen: create the first admin account (on this PC), or sign in
+async function gate() {
+  let st = { needsAccount: false, here: false };
+  try { st = await (await fetch('/api/admin/state', { method: 'POST', body: '{}' })).json(); } catch { /* offline */ }
+  firstRun = st.needsAccount;
+  $('gKick').textContent = firstRun ? 'First start' : 'Admin';
+  $('gTitle').textContent = firstRun ? 'Create your admin account' : 'Run your league';
+  $('gSub').textContent = firstRun ? 'Pick the username and password you will sign in with. You can change both later in Settings.' : 'Sign in with your admin account.';
+  $('setupRow').classList.toggle('hide', !firstRun || st.here || !!setup);
+  $('pw2Row').classList.toggle('hide', !firstRun);
+  $('pw').autocomplete = firstRun ? 'new-password' : 'current-password';
+  $('gGo').textContent = firstRun ? 'Create account' : 'Sign in';
+}
+const ago = (t) => { if (!t) return 'never'; const m = Math.floor((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.floor(m / 60) + ' h ago' : Math.floor(m / 1440) + ' d ago'; };
+const since = (t) => { const s = Math.floor((Date.now() - t) / 1000); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm'; };
+const mapName = (m) => String(m || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const hue = (n) => [...String(n)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 17) % 360;
+const av = (n) => `<span class="av" style="background:hsl(${hue(n)} 45% 30%)">${esc(String(n).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase())}</span>`;
+const table = (heads, rows, empty) => `<div class="tbl">${rows.length ? `<table><thead><tr>${heads.map((h) => `<th class="${h.startsWith('>') ? 'r' : ''}">${h.replace(/^>/, '')}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${heads[i]?.startsWith('>') ? 'r' : ''}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : `<div class="empty">${empty}</div>`}</div>`;
+const act = (what, label, o, cls = '') => `<button class="btn ${cls}" data-act="${what}" data-o="${esc(JSON.stringify(o))}">${label}</button>`;
+const STATE = { starting: ['Starting', 'warn'], ready: ['Waiting', 'accent'], playing: ['Live', 'live'], ended: ['Results', 'idle'] };
+const tag = (state) => { const [t, c] = STATE[state] || [state, 'idle']; return `<span class="tag ${c}">${t}</span>`; };
+const MODES = [['Casual solos', 'user'], ['Casual duos', 'users'], ['Ranked solos', 'trophy'], ['Ranked duos', 'trophy'], ['Custom', 'star'], ['Party solos', 'users'], ['Party duos', 'users']];
+const who = (p) => `<span class="${p.left ? 'out' : p.joined ? 'in' : 'wait'}" title="${p.left ? 'left the match' : p.joined ? 'in the match' : 'not in yet'}">${esc(p.name)}</span>`;
+const teams = (ps, f) => [0, 1].map((t) => ps.filter((p) => p.team === t).map(f).join(' + ') || '<span class="dim">open</span>').join('<i>vs</i>');
+const onlineCount = () => data.players.filter((p) => p.online).length;
+
+function matchRow(m) {
+  const end = m.state === 'playing' ? act('end-match', 'Team 1 wins', { id: m.id, winner: 0 }) + act('end-match', 'Team 2 wins', { id: m.id, winner: 1 }) : '';
+  return `<div class="m"><div class="top"><span class="map">${esc(mapName(m.map))}</span>${tag(m.state)}</div>
+    <div class="vs">${teams(m.players, who)}</div>
+    <div class="meta">${esc(m.box)} · :${m.port || '–'} · ${since(m.created)}${m.room ? ` · room <b style="color:var(--accent-text)">${esc(m.room)}</b>` : ''}</div>
+    <div class="acts" style="justify-content:flex-start">${end}${act('end-match', 'Close', { id: m.id }, 'bad')}</div></div>`;
+}
+
+function lanes() {
+  const modes = MODES.filter(([mode], i) => i < 5 || data.matches.some((m) => m.mode === mode));
+  return `<div class="lanes" style="grid-template-columns:repeat(${modes.length}, minmax(0,1fr))">${modes.map(([mode, ic]) => {
+    const list = data.matches.filter((m) => m.mode === mode), size = /duos/.test(mode) ? 2 : 1, ranked = /Ranked/.test(mode), queued = /^(Casual|Ranked)/.test(mode);
+    const wait = queued ? data.searching.filter((s) => s.size === size && s.ranked === ranked).length : 0;
+    return `<section class="lane"><div class="lane-h">${icon(ic)}<b>${mode}</b><span class="n">${list.length ? `${list.length} live` : 'No match'}${queued ? ` · <em>${wait}</em> searching` : ''}</span></div>
+      ${list.map(matchRow).join('')}</section>`;
+  }).join('')}</div>`;
+}
+
+const head = (kicker, title, sub, right = '') => `<div class="head"><div><div class="label kicker">${kicker}</div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${right}</div>`;
+
+function machines() {
+  const rows = data.boxes.map((b) => [`<b>${esc(b.name)}</b><div class="dim" style="font-size:12px">${esc(b.address)}</div>`,
+    `<span class="num">${b.running} / ${b.capacity}</span>`, b.up ? (b.problem ? `<span class="tag bad">Can't run matches</span><div class="dim" style="font-size:12px;margin-top:6px;max-width:420px">${esc(b.problem)}</div>` : b.paused ? '<span class="tag warn">Paused</span>' : b.running >= b.capacity ? '<span class="tag accent">Full</span>' : '<span class="tag good">Running</span>') : '<span class="tag bad">Not answering</span>',
+    b.up ? act('pause', b.paused ? 'Resume' : 'Pause', { id: b.id, paused: !b.paused }) : '']);
+  return table(['Machine', 'Matches', 'State', '>'], rows, 'No server machine is connected. Start one with Start.bat.');
+}
+function results(n) {
+  return table(['When', 'Mode', 'Map', 'Result'], data.history.slice(0, n).map((h) => [`<span class="dim">${ago(h.at)}</span>`, esc(h.mode), esc(mapName(h.map)),
+    `<span class="vs">${teams(h.players, (p) => `<span style="${p.won ? 'color:var(--good);font-weight:700' : ''}">${esc(p.name)}</span> <span class="dim num" style="font-size:12px">${p.after}${p.after !== p.before ? ` ${p.after > p.before ? '+' : ''}${p.after - p.before}` : ''}</span>`)}</span>` + (h.reason === 'Forfeit' ? ' <span class="tag idle">forfeit</span>' : '')]), 'No results yet.');
+}
+
+const PAGES = {
+  dash() {
+    const d = data, up = d.boxes.filter((b) => b.up), free = up.reduce((n, b) => n + (b.paused || b.problem ? 0 : Math.max(0, b.capacity - b.running)), 0);
+    const stats = [[onlineCount(), 'Players online'], [d.matches.length, 'Live matches', 'var(--live)'], [d.searching.length, 'Searching'], [free, 'Free match slots'], [`${up.length}<span class="dim" style="font-size:18px">/${d.boxes.length}</span>`, 'Machines up'], [d.players.length, 'Accounts']];
+    return `${head('Overview', esc(d.name), 'Everything happening in your league right now.')}
+      <div class="strip">${stats.map(([n, t, c]) => `<div><b style="${c ? `color:${c}` : ''}">${n}</b><span class="label">${t}</span></div>`).join('')}</div>
+      <div><div class="section"><span class="label">Live matches</span><span class="dim" style="font-size:12px">hover a match for actions</span></div>${lanes()}</div>
+      <div class="grid2"><div><div class="section"><span class="label">Server machines</span></div>${machines()}</div><div><div class="section"><span class="label">Latest results</span></div>${results(8)}</div></div>`;
+  },
+  matches: () => `${head('League', 'Live matches', 'Every running match server, by mode. Green names are in the match; struck-out names left.')}${lanes()}`,
+  history: () => `${head('League', 'Results', 'The last 50 matches.')}${results(50)}`,
+  servers: () => `${head('Manage', 'Server machines', 'The PCs that run match servers. A new match goes to the machine with the most room.')}
+    ${machines()}
+    <div class="panel"><div class="section"><span class="label">Add a machine</span></div><p class="t2" style="margin:0 0 16px">Run <code>Install.bat -Machine</code> on the new PC and give it this key.</p><button class="btn" id="showkey">Show the key</button> <code id="key" class="hide"></code></div>`,
+  players() {
+    const rows = data.players.filter((p) => p.name.toLowerCase().includes(find)).slice(0, 200).map((p) => [
+      `<div class="who-cell">${av(p.name)}<div><b>${esc(p.name)}</b>${p.banned && p.banReason ? `<div style="color:var(--bad);font-size:12px">${esc(p.banReason)}</div>` : ''}</div></div>`,
+      p.banned ? '<span class="tag bad">Banned</span>' : p.online ? '<span class="tag good">Online</span>' : `<span class="dim">${ago(p.lastSeen)}</span>`,
+      `<span class="num">${p.level}</span>`, `<span class="num"><b>${p.ranked}</b></span>`, `<span class="num">${p.casual}</span>`,
+      `<div class="acts">${act('sign-in-code', 'Sign-in code', { id: p.id, name: p.name }, 'quiet')}${p.banned ? act('ban', 'Unban', { id: p.id, banned: false, name: p.name }) : act('ban', 'Ban', { id: p.id, banned: true, name: p.name }, 'bad')}</div>`]);
+    return `${head('Manage', 'Players', `${data.players.length} accounts · ${onlineCount()} online. Banned players stay signed in to their launcher and see why; they can't play.`, `<input class="search" id="find" placeholder="Find a player" value="${esc(find)}">`)}
+      ${table(['Player', 'Status', 'Level', 'Ranked', 'Casual', '>'], rows, 'No players match.')}`;
+  },
+  settings() {
+    const d = data, l = d.links || {};
+    return `${head('Manage', 'Settings', 'What players see in their launcher.')}
+      <form class="grid2" id="settings">
+        <div><div class="section"><span class="label">Community</span></div>
+          <label class="f"><span>Name</span><input id="sname" maxlength="40" value="${esc(d.name)}"></label>
+          <label class="f"><span>Latest update · title</span><input id="snewsTitle" maxlength="80" value="${esc(d.newsTitle)}" placeholder="Quantum League Revival"></label>
+          <label class="f"><span>Latest update · text</span><textarea id="snews" rows="4" maxlength="2000">${esc(d.news)}</textarea></label>
+          <label class="check"><input type="checkbox" id="sreg" ${d.registration ? 'checked' : ''}> New players may create accounts</label></div>
+        <div><div class="section"><span class="label">Links</span><span class="dim" style="font-size:12px">https:// only · empty hides it</span></div>
+          ${[['source', 'Source and server kit'], ['guide', 'Setup guide'], ['changelog', 'Changelog (also "patch notes")'], ['discord', 'Community Discord']].map(([k, t]) => `<label class="f"><span>${t}</span><input data-link="${k}" value="${esc(l[k] || '')}" placeholder="https://"></label>`).join('')}
+          <button class="btn main">Save changes</button></div>
+      </form>
+      <div class="grid2">
+        <form id="myAccount"><div class="section"><span class="label">Your admin account</span></div>
+          <label class="f"><span>Username</span><input id="maUser" maxlength="32" autocomplete="username" value="${esc(accounts.me)}"></label>
+          <label class="f"><span>New password <span class="dim">(leave empty to keep it)</span></span><input type="password" id="maNew" autocomplete="new-password" maxlength="200"></label>
+          <label class="f"><span>New password again</span><input type="password" id="maNew2" autocomplete="new-password" maxlength="200"></label>
+          <label class="f"><span>Current password <span class="dim">(needed for any change)</span></span><input type="password" id="maCur" autocomplete="current-password" maxlength="200"></label>
+          <button class="btn main">Update my account</button></form>
+        <div><div class="section"><span class="label">Admins</span></div>
+          ${table(['Username', '>'], accounts.admins.map((a) => [`<div class="who-cell">${av(a)}<b>${esc(a)}</b>${a === accounts.me ? ' <span class="tag accent">you</span>' : ''}</div>`, a === accounts.me ? '' : act('remove-admin', 'Remove', { username: a }, 'bad')]), 'No admins.')}
+          <form id="addAdmin" style="margin-top:32px"><div class="section"><span class="label">Add an admin</span></div>
+            <label class="f"><span>Username</span><input id="aaUser" maxlength="32" autocomplete="off"></label>
+            <label class="f"><span>Password <span class="dim">(10 or more characters; tell them yourself)</span></span><input type="password" id="aaPass" autocomplete="new-password" maxlength="200"></label>
+            <button class="btn">Add admin</button></form></div>
+      </div>`;
+  },
+};
+
+function draw() {
+  if (!data || (page === 'settings' && editing && drawnPage === 'settings')) return;
+  const keep = document.activeElement?.id === 'find';
+  document.querySelectorAll('nav [data-page]').forEach((b) => { if (b.dataset.page === page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  $('nMatches').textContent = data.matches.length || '';
+  $('cname').textContent = data.name; document.title = data.name + ' · Admin';
+  const scroll = window.scrollY;
+  $('content').innerHTML = `<div class="page" style="${drawnPage === page ? 'animation:none' : ''}">${(PAGES[page] || PAGES.dash)()}</div>`;
+  drawnPage = page; window.scrollTo(0, scroll);
+  const up = data.boxes.some((b) => b.up);
+  $('headLive').innerHTML = `<span class="dot ${data.matches.length ? 'live' : up ? '' : 'bad'}"></span>${data.matches.length ? `<b style="color:var(--text)">${data.matches.length}</b> live` : up ? 'Ready' : 'No machine connected'} <span class="dim">·</span> <b style="color:var(--text)">${onlineCount()}</b> online`;
+  $('status').innerHTML = `<span><span class="dot ${up ? '' : 'bad'}"></span> Match servers <b>${up ? 'online' : 'offline'}</b></span><span class="sep"></span><span>Online <b>${onlineCount()}</b></span><span class="sep"></span><span>Live <b style="color:var(--live)">${data.matches.length}</b></span><span class="sep"></span><span>Searching <b>${data.searching.length}</b></span><span style="margin-left:auto" class="dim">Quantum League Revival · Admin · updates every 3 s</span>`;
+  if (keep) { const f = $('find'); f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+}
+async function refresh() { if (!token) return; try { [data, accounts] = await Promise.all([api('overview'), api('accounts')]); draw(); } catch (e) { if (token) say(e.message); } }
+
+function ask(title, text, field, okText, danger) {
+  return new Promise((done) => {
+    $('dlgForm').innerHTML = `<h2>${esc(title)}</h2><p class="t2" style="margin:0">${esc(text)}</p>${field ? `<label class="f" style="margin:0"><span>${esc(field)}</span><input id="dlgIn" maxlength="300"></label>` : ''}
+      <div class="acts" style="justify-content:flex-start"><button class="btn main" value="ok" ${danger ? 'style="background:var(--bad);color:#fff"' : ''}>${esc(okText)}</button><button class="btn" value="">Cancel</button></div>`;
+    $('dlg').onclose = () => done($('dlg').returnValue === 'ok' ? ($('dlgIn')?.value ?? '') : null);
+    $('dlg').returnValue = ''; $('dlg').showModal();
+  });
+}
+
+$('loginForm').onsubmit = async (e) => {
+  e.preventDefault();
+  if (firstRun && $('pw').value !== $('pw2').value) return say('The two passwords are not the same.');
+  try { token = sessionStorage.qlAdmin = (await api(firstRun ? 'create-first' : 'login', { username: $('un').value.trim(), password: $('pw').value, setup: setup || $('setup').value })).token; if (setup) { setup = ''; history.replaceState(null, '', '/admin'); } $('pw').value = $('pw2').value = ''; show(); refresh(); }
+  catch (x) { if (firstRun && /setup code/.test(x.message)) { setup = ''; $('setupRow').classList.remove('hide'); } say(x.message); }
+};
+$('out').onclick = () => { token = ''; delete sessionStorage.qlAdmin; show(); };
+document.querySelectorAll('nav [data-page]').forEach((b) => b.onclick = () => { page = b.dataset.page; location.hash = page; editing = false; draw(); window.scrollTo(0, 0); });
+document.addEventListener('input', (e) => { if (e.target.id === 'find') { find = e.target.value.toLowerCase(); draw(); } else if (e.target.closest('#settings, #myAccount, #addAdmin')) editing = true; });
+document.addEventListener('submit', async (e) => {
+  if (e.target.id === 'myAccount') {
+    e.preventDefault();
+    if ($('maNew').value !== $('maNew2').value) return say('The two new passwords are not the same.');
+    try { const r = await api('my-account', { current: $('maCur').value, username: $('maUser').value.trim(), password: $('maNew').value }); editing = false; say(`Saved. You are ${r.username}.`); refresh(); } catch (x) { say(x.message); }
+    return;
+  }
+  if (e.target.id === 'addAdmin') {
+    e.preventDefault();
+    try { await api('add-admin', { username: $('aaUser').value.trim(), password: $('aaPass').value }); editing = false; say('Admin added.'); refresh(); } catch (x) { say(x.message); }
+    return;
+  }
+  if (e.target.id !== 'settings') return;
+  e.preventDefault();
+  const links = {}; document.querySelectorAll('[data-link]').forEach((i) => { links[i.dataset.link] = i.value.trim(); });
+  try { await api('settings', { name: $('sname').value, newsTitle: $('snewsTitle').value, news: $('snews').value, registration: $('sreg').checked, links }); editing = false; say('Saved. Launchers show it within a few seconds.'); refresh(); } catch (x) { say(x.message); }
+});
+document.addEventListener('click', async (e) => {
+  if (e.target.id === 'showkey') { try { $('key').textContent = (await api('agent-key')).key; $('key').classList.remove('hide'); } catch (x) { say(x.message); } return; }
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const o = JSON.parse(b.dataset.o), what = b.dataset.act;
+  if (what === 'ban' && o.banned) { const r = await ask(`Ban ${o.name}?`, 'They are taken out of any search and their game is signed out. Their launcher stays signed in and shows the ban and the reason.', 'Reason (they see it)', 'Ban', true); if (r === null) return; o.reason = r; }
+  if (what === 'sign-in-code' && (await ask(`Sign-in code for ${o.name}?`, 'They are signed out everywhere until they type the code into their launcher.', '', 'Make a code')) === null) return;
+  if (what === 'remove-admin' && (await ask(`Remove admin ${o.username}?`, 'They are signed out and cannot sign in again.', '', 'Remove', true)) === null) return;
+  if (what === 'end-match' && o.winner === undefined && (await ask('Close this match?', 'The match server is closed and the match does not count.', '', 'Close match', true)) === null) return;
+  try { const r = await api(what, o); if (r.code) await ask(`Sign-in code for ${o.name}`, `${r.code}  (works once, for 30 minutes)`, '', 'Done'); refresh(); } catch (x) { say(x.message); }
+});
+show(); refresh(); setInterval(refresh, 3000);
+</script>
+</body>
+</html>
