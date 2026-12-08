@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { MAPS, newLog, readLines } from './match-log.mjs';
 import { createPlatform, defaults, gamePath, isWindows } from './platform.mjs';
+import { isPrivate } from '../backend/src/security.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.QL_AGENT_DATA || path.join(here, 'data');
@@ -14,7 +15,10 @@ const FILE = path.join(DATA, 'agent.json');
 fs.mkdirSync(DATA, { recursive: true });
 const DEFAULTS = {
   backend: 'http://127.0.0.1:8090', // the backend's address
-  key: '',                          // its server machine key
+  token: '',                        // this machine's own credential (made when it enrolls; keep it private)
+  code: '',                         // a one-time enrollment code from the admin page (used once, then removed)
+  key: '',                          // the old shared key (still accepted by communities that have not switched it off)
+  allowHttp: false,                 // plain http:// to a backend on another network (not this PC, not a home or VPN network): unsafe, off
   id: crypto.randomUUID(), name: os.hostname(),
   address: '',                      // what players connect to; empty = where they reach the backend (same PC), or the address this machine calls from
   bind: '127.0.0.1',                // 127.0.0.1 = this PC only; 0.0.0.0 = open to others
@@ -22,8 +26,23 @@ const DEFAULTS = {
   capacity: Math.max(1, Math.min(8, Math.floor(os.totalmem() / 2 ** 30 / 2.5) - 1)), // matches at the same time, about 2 GB each
   ...defaults(),                    // game: the game's exe; profiles: where match servers keep their files; Linux: wine, winePrefix, display
 };
-const cfg = { ...DEFAULTS, ...(fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8').replace(/^\uFEFF/, '')) : {}) };
-fs.writeFileSync(FILE, JSON.stringify(cfg, null, 1), { mode: 0o600 });
+const old = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8').replace(/^\uFEFF/, '')) : null;
+// a machine set up before this setting existed keeps working over plain HTTP (with a warning) until its owner decides
+const cfg = { ...DEFAULTS, ...(old && !('allowHttp' in old) ? { allowHttp: 'legacy' } : {}), ...(old || {}) };
+const saveCfg = () => { fs.writeFileSync(FILE + '.tmp', JSON.stringify(cfg, null, 1), { mode: 0o600 }); fs.renameSync(FILE + '.tmp', FILE); try { fs.chmodSync(FILE, 0o600); } catch { /* */ } };
+saveCfg();
+// Where the credential goes: https, this PC, or a home/VPN network. Plain http to anywhere else only with allowHttp.
+function transportProblem() {
+  let u;
+  try { u = new URL(cfg.backend); } catch { return `"backend" in ${FILE} is not an address`; }
+  if (u.protocol === 'https:') return '';
+  if (u.protocol !== 'http:') return `"backend" must start with https:// or http://`;
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || isPrivate(host)) return '';
+  if (cfg.allowHttp === true) return '';
+  if (cfg.allowHttp === 'legacy') { log(`Warning: ${cfg.backend} is plain HTTP over the internet: this machine's credential can be read on the way. Use the community's https:// address.`); return ''; }
+  return `${cfg.backend} is plain HTTP over the internet. Use the community's https:// address (or set "allowHttp": true in ${FILE} if you accept the risk).`;
+}
 
 const bin = (f) => [path.join(here, '..', 'client', 'out', f), path.join(here, '..', 'client', f)].find((p) => fs.existsSync(p)) || f;
 const log = (t) => { const line = `[${new Date().toISOString()}] ${t}`; console.log(line); try { fs.appendFileSync(path.join(DATA, 'agent.log'), line + '\n'); } catch { /* */ } };
@@ -132,14 +151,27 @@ function watch(s) {
 }
 
 let connected = null;
+const send = (what, body) => fetch(`${cfg.backend}/api/${what}`, { method: 'POST', body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(5000) });
+// The first start with a code (or the old shared key): this machine gets its own credential and keeps it in agent.json.
+async function enroll() {
+  if (cfg.token || !(cfg.code || cfg.key)) return;
+  try {
+    const res = await send('agent-enroll', { id: cfg.id, name: cfg.name, ...(cfg.code ? { code: cfg.code } : { key: cfg.key }) }), r = await res.json();
+    if (!res.ok || !r.token) throw new Error(r.error || `answer ${res.status}`);
+    cfg.token = r.token; cfg.code = ''; cfg.key = ''; saveCfg(); log('enrolled: this machine has its own credential now');
+  } catch (e) { log(`enrolling failed: ${e.cause?.code || e.message}`); }
+}
 async function poll() {
   for (const s of running.values()) watch(s);
   const matches = [...running.values()].map((s) => ({ id: s.id, state: s.state, port: s.port, joined: [...s.log.joined], left: [...s.log.left], error: s.error }));
   let r;
   try {
-    const res = await fetch(`${cfg.backend}/api/agent`, { method: 'POST', body: JSON.stringify({ key: cfg.key, id: cfg.id, name: cfg.name, address: cfg.address, capacity: cfg.capacity, problem: problem(), matches }), signal: AbortSignal.timeout(5000) });
+    if (!cfg.token) await enroll();
+    const res = await send('agent', { ...(cfg.token ? { token: cfg.token } : { key: cfg.key }), id: cfg.id, name: cfg.name, address: cfg.address, capacity: cfg.capacity, problem: problem(), matches });
     r = await res.json();
+    if (res.status === 401 && cfg.token) throw new Error('this machine was removed on the admin page, or belongs to another community: enroll it again with a new code ("code" in agent.json)');
     if (!res.ok || !r.success) throw new Error(r.error || `answer ${res.status}`);
+    if (r.token && !cfg.token) { cfg.token = r.token; cfg.key = ''; saveCfg(); log('this machine has its own credential now (the shared key is no longer needed)'); }
     if (connected !== true) log(`connected to ${cfg.backend}, room for ${cfg.capacity} matches`);
     connected = true;
   } catch (e) { if (connected !== false) log(`no backend at ${cfg.backend}: ${e.cause?.code || e.message}`); connected = false; return; }
@@ -152,6 +184,8 @@ async function poll() {
   }
 }
 
+{ const p = transportProblem(); if (p) { log(p); process.exit(1); } }
+if (cfg.code) await enroll();
 if (!cfg.game || !fs.existsSync(cfg.game)) { log(`The game is not at "${cfg.game}" - set "game" in ${FILE} (TimeWatch-Win64-Shipping.exe)`); process.exit(1); }
 if (/\s/.test(cfg.profiles)) { log(`"profiles" in ${FILE} must be a folder without spaces in its path`); process.exit(1); }
 await closeLeftovers();

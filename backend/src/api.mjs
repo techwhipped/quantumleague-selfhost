@@ -1,6 +1,7 @@
 // What the launcher, the server machines and the admin page ask. JSON over HTTP: POST /api/<name>.
 import crypto from 'node:crypto';
 import { checkPassword, hashPassword, hashToken, keepSetupCode, limiter, newPlayer, sameText } from './store.mjs';
+import { adminAllowed, sameSecret } from './security.mjs';
 
 const NAME = /^[A-Za-z0-9_-]{3,16}$/, RESERVED = /^(server|computer|host|admin|qlserver\d*)$/i;
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', cleanCode = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -13,6 +14,8 @@ const MAX_FRIENDS = 200;
 export function createApi(store, matches, game) {
   const tries = limiter(20, 600000), adminTries = limiter(10, 600000), signups = limiter(store.config.signupsPerHour || 5, 3600000);
   const friendTries = limiter(30, 600000), roomTries = limiter(30, 600000), rulesTries = limiter(120, 60000);
+  // sign-in codes and admin passwords: also counted across all addresses and per admin name, so many addresses cannot guess together
+  const allCodeTries = limiter(300, 600000), adminNameTries = limiter(10, 600000), enrollTries = limiter(10, 600000), agentMisses = limiter(30, 60000);
   const admins = store.adminSessions; // hashed token -> { until, user }
   const endAdminSessions = (user, but = '') => { for (const [t, s] of Object.entries(admins)) if (s.user === user && t !== but) delete admins[t]; store.saveAdminSessions(); };
   // Admin accounts: { username, passwordHash }. An install from before 12-07 had one password and no name: it becomes "admin".
@@ -38,6 +41,34 @@ export function createApi(store, matches, game) {
     codes.set(code, { userId: p.userId, until: Date.now() + 30 * 60000 });
     return code.slice(0, 4) + '-' + code.slice(4);
   }
+  // ---- server machines: each has its own credential (machines.json keeps only its hash). A one-time code from the admin page enrolls one.
+  // The old shared key (config.agentKey) still works while config.legacyAgentKey is not false, so older machines keep running until updated;
+  // a machine that answers with the old key gets its own credential in the answer and uses that from then on.
+  const MACHINE = /^[A-Za-z0-9_-]{1,64}$/;
+  const legacyKey = () => store.config.legacyAgentKey !== false && !!store.config.agentKey;
+  const enrollCodes = new Map(); // hashed code -> { until, by }
+  function enrollMachine(id, name, by) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    store.removedMachines.delete(id);
+    store.machines[id] = { name: String(name || id).slice(0, 40), tokenHash: hashToken(token), created: Date.now(), by };
+    store.saveMachines(); store.log(`server machine "${store.machines[id].name}" (${id}) enrolled (${by})`);
+    return token;
+  }
+  function machineOf(body, remote) {
+    const id = String(body.id || '');
+    if (!MACHINE.test(id) || typeof body.token !== 'string') return null;
+    let m = own(store.machines, id);
+    // not known, or another credential: an installer on this PC may have enrolled it again just now
+    if ((!m || !sameSecret(hashToken(body.token), m.tokenHash)) && agentMisses(remote)) { store.reloadMachines(); m = own(store.machines, id); }
+    if (!m || !sameSecret(hashToken(body.token), m.tokenHash)) return null;
+    if (!m.usedToken) { m.usedToken = Date.now(); store.saveMachines(); } // from now on the shared key no longer speaks for this machine
+    return id;
+  }
+  function removeMachine(id) {
+    delete store.machines[id]; store.removedMachines.add(id); store.saveMachines();
+    for (const m of matches.matches.values()) if (m.box === id) matches.close(m, 'its server machine was removed');
+    matches.boxes.delete(id);
+  }
   const online = (p) => Date.now() - (p.lastSeen || 0) < 90000;
   const list = (p, k) => (Array.isArray(p[k]) ? p[k] : (p[k] = []));
   const signedIn = (p) => ({ body: { token: store.newSession(p.userId, 'launcher'), name: p.userName } });
@@ -54,7 +85,7 @@ export function createApi(store, matches, game) {
     },
     /** A sign-in code (from the player's other PC, or the admin page) works once, for 30 minutes. A banned player can sign in and see why. */
     login(b, c) {
-      if (!tries(c.remote)) return no('Too many tries. Wait ten minutes.', 429);
+      if (!tries(c.remote) || !allCodeTries('all')) return no('Too many tries. Wait ten minutes.', 429);
       const code = cleanCode(b.code), x = codes.get(code);
       codes.delete(code);
       const p = x && x.until >= Date.now() && store.players[x.userId];
@@ -63,7 +94,7 @@ export function createApi(store, matches, game) {
   };
 
   // what a banned player may still do
-  const WHILE_BANNED = new Set(['me', 'code']);
+  const WHILE_BANNED = new Set(['me', 'code', 'sign-out']);
   const player = {
     me(b, c, p) {
       p.lastSeen = Date.now();
@@ -100,6 +131,8 @@ export function createApi(store, matches, game) {
     'room-seat': (b, c, p) => { const e = matches.takeSeat(p, b.team); return e ? no(e) : ok; },
     'room-kick': (b, c, p) => { const o = store.byName(b.name || ''), e = o ? matches.kickFromRoom(p, o) : ''; return e ? no(e) : ok; },
     code: (b, c, p) => ({ body: { code: newCode(p) } }),
+    /** Signs this launcher out for real (its sign-in stops working) and gives the code to sign back in. */
+    'sign-out': (b, c, p) => { const code = newCode(p); store.dropSession(c.token); return { body: { code } }; },
     // ---- parties: friends who go into matches together ----
     'party-invite'(b, c, p) {
       if (!friendTries(p.userId)) return no('Slow down a little.', 429);
@@ -153,6 +186,8 @@ export function createApi(store, matches, game) {
       searching: [...matches.tickets.values()].filter((t) => t.status === 'SEARCHING').map((t) => ({ name: store.players[t.userId]?.userName, ranked: t.ranked, size: t.size, since: t.created })),
       players: Object.values(store.players).sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0)).map((p) => ({ id: p.userId, name: p.userName, banned: !!p.banned, banReason: p.banReason || '', online: online(p), lastSeen: p.lastSeen, created: p.created, level: p.level, ranked: p.stats.rankedElo, casual: p.stats.casualElo })),
       history: store.history.slice(0, 50),
+      legacyKey: legacyKey(),
+      machines: Object.entries(store.machines).map(([id, m]) => ({ id, name: m.name, created: m.created, by: m.by, updated: !!m.usedToken || m.by !== 'shared key', connected: matches.boxes.has(id) && matches.boxUp(matches.boxes.get(id)) })),
     } }),
     settings(b) {
       if (typeof b.name === 'string' && b.name.trim()) store.config.name = b.name.trim().slice(0, 40);
@@ -192,7 +227,34 @@ export function createApi(store, matches, game) {
       return ok;
     },
     pause(b) { const x = matches.boxes.get(b.id); if (!x) return no('No such server machine.'); x.paused = !!b.paused; return ok; },
-    'agent-key': () => ({ body: { key: store.config.agentKey } }),
+    /** The old shared key: shown only while it is still accepted. */
+    'agent-key': () => (legacyKey() ? { body: { key: store.config.agentKey } } : no('The shared key is switched off. Add machines with a one-time code.')),
+    /** A one-time code that enrolls one new server machine, for 30 minutes. */
+    'machine-code'(b, c) {
+      for (const [k, x] of enrollCodes) if (x.until < Date.now()) enrollCodes.delete(k);
+      const code = Array.from({ length: 12 }, () => LETTERS[crypto.randomInt(LETTERS.length)]).join('');
+      enrollCodes.set(hashToken(code), { until: Date.now() + 30 * 60000, by: c.admin });
+      store.log(`admin ${c.admin}: enrollment code for a new server machine`);
+      return { body: { code: code.match(/.{4}/g).join('-') } };
+    },
+    machines: () => ({ body: { legacyKey: legacyKey(), machines: Object.entries(store.machines).map(([id, m]) => ({ id, name: m.name, created: m.created, connected: matches.boxes.has(id) && matches.boxUp(matches.boxes.get(id)) })) } }),
+    /** Its credential stops working at once and its matches close. It can come back only with a new code. */
+    'machine-remove'(b, c) {
+      const id = String(b.id || '');
+      if (!own(store.machines, id)) return no('No such server machine.');
+      store.log(`admin ${c.admin}: removed server machine ${store.machines[id].name} (${id})`);
+      removeMachine(id);
+      return ok;
+    },
+    /** Switches the old shared key off for good (machines then need their own credential), or on again. */
+    'legacy-key'(b, c) {
+      store.config.legacyAgentKey = !!b.on;
+      if (b.on && !store.config.agentKey) store.config.agentKey = crypto.randomBytes(24).toString('base64url');
+      store.saveConfig(); store.log(`admin ${c.admin}: the shared server machine key is ${b.on ? 'on' : 'off'}`);
+      return ok;
+    },
+    /** Ends this admin sign-in. */
+    logout: (b, c) => { delete admins[hashToken(c.token)]; store.saveAdminSessions(); return ok; },
     // ---- admin accounts ----
     accounts: (b, c) => ({ body: { me: c.admin, admins: store.config.admins.map((a) => a.username) } }),
     /** Your own username and/or password; needs your current password. Other admin sessions of yours end. */
@@ -233,7 +295,27 @@ export function createApi(store, matches, game) {
   /** name: the path after /api/. Returns { status?, body }. */
   return async function api(name, body, ctx) {
     const [area, what = ''] = name.split('/');
-    if (area === 'agent') return sameText(body.key || '', store.config.agentKey) ? { body: matches.boxPoll(body, ctx.remote) } : no('wrong key', 401);
+    if (area === 'agent-enroll') {
+      if (!enrollTries(ctx.remote)) return no('Too many tries. Wait ten minutes.', 429);
+      const id = String(body.id || '');
+      if (!MACHINE.test(id)) return no('bad machine id');
+      const code = own(Object.fromEntries(enrollCodes), hashToken(cleanCode(body.code)));
+      if (code && code.until >= Date.now()) { enrollCodes.delete(hashToken(cleanCode(body.code))); return { body: { token: enrollMachine(id, body.name, `code from ${code.by}`) } }; }
+      if (legacyKey() && sameSecret(body.key, store.config.agentKey) && !own(store.machines, id)) return { body: { token: enrollMachine(id, body.name, 'shared key') } };
+      return no('That code is wrong or too old.', 401);
+    }
+    if (area === 'agent') {
+      const id = machineOf(body, ctx.remote);
+      if (id) return { body: matches.boxPoll(body, ctx.remote) };
+      // an older machine with the shared key: it is enrolled now, and its answer carries its own credential
+      const mid = String(body.id || ''), known = MACHINE.test(mid) ? own(store.machines, mid) : null;
+      if (legacyKey() && typeof body.key === 'string' && sameSecret(body.key, store.config.agentKey) && MACHINE.test(mid) && (!known || (known.by === 'shared key' && !known.usedToken))) {
+        const token = known ? undefined : enrollMachine(mid, body.name, 'shared key');
+        return { body: { ...matches.boxPoll(body, ctx.remote), ...(token ? { token } : {}) } };
+      }
+      return no('This server machine is not enrolled here (or was removed). Enroll it again with a code from the admin page.', 401);
+    }
+    if (area === 'admin' && !adminAllowed(store.config, ctx.remote)) return no('not found', 404);
     if (area === 'admin' && what === 'state') return { body: { needsAccount: store.config.admins.length === 0, here: ctx.here } };
     if (area === 'admin' && what === 'create-first') {
       // the very first admin account, only while there is none: on the PC the backend runs on, or anywhere with the setup code
@@ -250,7 +332,7 @@ export function createApi(store, matches, game) {
       return adminSession(body.username);
     }
     if (area === 'admin' && what === 'login') {
-      if (!adminTries(ctx.remote)) return no('Too many tries. Wait ten minutes.', 429);
+      if (!adminTries(ctx.remote) || (!ctx.here && !adminNameTries(String(body.username || '').toLowerCase()))) return no('Too many tries. Wait ten minutes.', 429);
       const a = adminByName(body.username);
       if (!a || !(await checkPassword(body.password || '', a.passwordHash))) return no('Wrong username or password.', 401);
       return adminSession(a.username);

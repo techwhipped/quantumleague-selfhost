@@ -419,7 +419,7 @@ public sealed class MainWindow : Window
         var yes = Ui.Btn("Sign out", true); var no = Ui.Btn("Cancel");
         var w = new Window { Title = "Sign out", Width = 440, SizeToContent = SizeToContent.Height, Background = Ui.Bg2, WindowStartupLocation = WindowStartupLocation.CenterOwner, CanResize = false };
         w.Content = new Border { Padding = new Thickness(24), Child = Ui.V(14, Ui.T($"Sign out of {_s.Name}?", 18, null, FontWeight.Bold), Ui.T("There is no password: you get a one-time code to sign back in. It works for 30 minutes.", 14, Ui.Text2), Ui.H(8, yes, no)) };
-        yes.Click += (_, _) => { w.Close(); _ = Do(async () => { try { _backCode = (await _b.PostAsync("code")).GetProperty("code").GetString() ?? ""; } catch (Told) { _backCode = ""; } _s.Token = ""; _s.Save(); _me = null; _signUp = false; _problem = ""; Render(true); }); };
+        yes.Click += (_, _) => { w.Close(); _ = Do(async () => { try { _backCode = (await _b.PostAsync("sign-out")).GetProperty("code").GetString() ?? ""; } catch (Told x) when (x.Status == 404) { try { _backCode = (await _b.PostAsync("code")).GetProperty("code").GetString() ?? ""; } catch (Told) { _backCode = ""; } } catch (Told) { _backCode = ""; } _s.Token = ""; _s.Save(); _me = null; _signUp = false; _problem = ""; Render(true); }); };
         no.Click += (_, _) => w.Close();
         w.ShowDialog(this);
     }

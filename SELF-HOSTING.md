@@ -94,15 +94,16 @@ one (the quick install does that); any number of others can join.
 
 **Windows:** `Install-Server.bat`. It asks for:
 
-- the community's address (`http://ADDRESS:8090`);
-- its server machine key (admin page > Server machines > *Show the key*);
+- the community's address (`https://play.example.com`, or `http://ADDRESS:8090` on your own network);
+- a one-time code from the admin page (**Server machines > Add a machine**). The machine gets its own credential from it.
+  See [SECURITY-DEPLOYMENT.md](SECURITY-DEPLOYMENT.md#4-server-machines-one-credential-each);
 - the address players should use to reach this PC;
 - whether to start at boot (a scheduled task that runs before anyone signs in).
 
 **Linux:**
 
 ```
-sudo sh setup/install-linux.sh --machine --backend http://ADDRESS:8090 --key KEY --game /path/to/TimeWatch [--address PUBLIC-IP]
+sudo sh setup/install-linux.sh --machine --backend https://play.example.com --code CODE --game /path/to/TimeWatch [--address PUBLIC-IP]
 ```
 
 - Ports: **UDP 17800 and up**, one per match (17800-17863 are opened).
@@ -187,10 +188,12 @@ You need a domain that uses Cloudflare.
 
    ```json
    "bind": "127.0.0.1",
-   "trustProxy": true
+   "trustedProxies": ["127.0.0.1", "::1"],
+   "remoteHttp": "deny"
    ```
 
-   Set `trustProxy` only when a proxy or tunnel runs on that same machine.
+   List in `trustedProxies` only a proxy or tunnel that runs on that same machine. Read
+   [SECURITY-DEPLOYMENT.md](SECURITY-DEPLOYMENT.md#2-decide-who-may-use-plain-http) before setting `remoteHttp`.
 3. In `agent/data/agent.json` on **every** match server, set `address` to what players use for matches: that machine's
    public address, or the one your DDoS protection gave you. Without it, players are sent to Cloudflare for their match
    and can't join.
@@ -243,7 +246,10 @@ For SSH, use keys and turn passwords off. Never leave Remote Desktop open to the
 
 - Make yours right after installing, and don't share the setup link.
 - Use a long password you don't use anywhere else, and give each admin their own account.
-- The server machine key can run matches for your community: share it with nobody.
+- Each server machine has its own credential: remove a machine you no longer use (**Server machines > Enrolled
+  machines**), and switch the old shared key off once every machine is updated.
+- Read [SECURITY-DEPLOYMENT.md](SECURITY-DEPLOYMENT.md): https, who may use plain HTTP, and keeping the admin page to
+  your own network.
 
 ### Back up, and have a plan
 

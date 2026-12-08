@@ -1,14 +1,18 @@
-// What the backend keeps on disk: data/config.json, players.json, sessions.json, admin-sessions.json, history.json. Written to a temporary file first, so a
+// What the backend keeps on disk: data/config.json, players.json, sessions.json, admin-sessions.json, machines.json, history.json. Written to a temporary file first, so a
 // power cut never leaves half a file.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
 export const START_LEVEL = 25; // the game locks ranked below a player level: everyone starts above it
-const SESSION_DAYS = 7;
+const SESSION_DAYS = 7; // a game's sign-in (made by the launcher for each game start)
+const DAY = 86400000;
+/** A launcher sign-in ends after this many days unused (config.launcherIdleDays) and, if config.launcherMaxDays is set, that many days after it was made. */
+const launcherLimits = (c) => ({ idle: (Number(c.launcherIdleDays) > 0 ? Number(c.launcherIdleDays) : 180) * DAY, max: Number(c.launcherMaxDays) > 0 ? Number(c.launcherMaxDays) * DAY : 0 });
 
 export function openStore(dir) {
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { if (process.platform !== 'win32') fs.chmodSync(dir, 0o700); } catch { /* not ours to change */ }
   const read = (name, empty) => { const f = path.join(dir, name); return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : empty; };
   const write = (name, data) => { const f = path.join(dir, name); fs.writeFileSync(f + '.tmp', JSON.stringify(data, null, 1), { mode: 0o600 }); fs.renameSync(f + '.tmp', f); };
   const pending = new Map();
@@ -18,13 +22,19 @@ export function openStore(dir) {
     dir,
     config: { name: 'Quantum League', registration: true, news: '', ...read('config.json', {}) },
     players: read('players.json', {}),
-    sessions: read('sessions.json', {}), // hashed token -> { userId, kind: 'launcher' | 'game', at }
+    sessions: read('sessions.json', {}), // hashed token -> { userId, kind: 'launcher' | 'game', at, seen }
+    machines: read('machines.json', {}), // server machine id -> { name, tokenHash, created, by }
     adminSessions: read('admin-sessions.json', {}), // hashed token -> { until, user }
     history: read('history.json', []),
     saveConfig: () => write('config.json', s.config),
     savePlayers: () => later('players.json', () => s.players),
     saveSessions: () => later('sessions.json', () => s.sessions),
     saveAdminSessions: () => later('admin-sessions.json', () => s.adminSessions),
+    // merged with the file: a machine an installer added while the backend runs is kept, one removed here stays removed
+    saveMachines: () => { const disk = read('machines.json', {}); for (const [id, m] of Object.entries(disk)) if (!(id in s.machines) && !s.removedMachines.has(id)) s.machines[id] = m; write('machines.json', s.machines); },
+    removedMachines: new Set(),
+    /** machines.json again: an installer on this PC may have added this PC's own machine while the backend runs. */
+    reloadMachines: () => { const disk = read('machines.json', {}); for (const id of s.removedMachines) delete disk[id]; s.machines = disk; },
     saveHistory: () => later('history.json', () => s.history),
     flush: () => { for (const t of pending.values()) clearTimeout(t); pending.clear(); write('players.json', s.players); write('sessions.json', s.sessions); write('admin-sessions.json', s.adminSessions); write('history.json', s.history); },
     log: (line) => {
@@ -42,20 +52,29 @@ export function openStore(dir) {
       s.saveSessions();
       return token;
     },
+    /** The player a sign-in belongs to, while it is valid. Launcher sign-ins count as used each time (for the idle limit). */
     session(token, kind) {
-      const x = s.sessions[hashToken(String(token || ''))];
-      if (!x || x.kind !== kind || (kind === 'game' && Date.now() - x.at > SESSION_DAYS * 86400000)) return null;
+      const key = hashToken(String(token || '')), x = s.sessions[key];
+      if (!x || x.kind !== kind || expired(x)) { if (x && expired(x)) { delete s.sessions[key]; s.saveSessions(); } return null; }
+      if (kind === 'launcher' && Date.now() - (x.seen || x.at) > 3600000) { x.seen = Date.now(); s.saveSessions(); }
       const p = s.players[x.userId];
       // a banned player's launcher stays signed in (it shows the ban); their game does not
       return p && !(p.banned && kind === 'game') ? p : null;
     },
+    dropSession(token) { if (delete s.sessions[hashToken(String(token || ''))]) s.saveSessions(); },
     dropSessions(userId, kind = '') { for (const [t, x] of Object.entries(s.sessions)) if (x.userId === userId && (!kind || x.kind === kind)) delete s.sessions[t]; s.saveSessions(); },
   };
-  for (const [t, x] of Object.entries(s.sessions)) if (x.kind === 'game' && Date.now() - x.at > SESSION_DAYS * 86400000) delete s.sessions[t];
+  function expired(x) {
+    const now = Date.now();
+    if (x.kind === 'game') return now - x.at > SESSION_DAYS * DAY;
+    const l = launcherLimits(s.config);
+    return now - (x.seen || x.at) > l.idle || (l.max > 0 && now - x.at > l.max);
+  }
+  for (const [t, x] of Object.entries(s.sessions)) if (expired(x)) delete s.sessions[t];
   for (const [t, x] of Object.entries(s.adminSessions)) if (!(x.until > Date.now())) delete s.adminSessions[t];
   // players have no passwords (they did in the first version): nothing of them is kept
   for (const p of Object.values(s.players)) if ('passwordHash' in p) { delete p.passwordHash; s.savePlayers(); }
-  if (!s.config.agentKey) { s.config.agentKey = crypto.randomBytes(24).toString('base64url'); s.saveConfig(); }
+  if (!s.config.agentKey && s.config.legacyAgentKey !== false) { s.config.agentKey = crypto.randomBytes(24).toString('base64url'); s.saveConfig(); }
   return s;
 }
 
@@ -89,14 +108,19 @@ export function newPlayer(userName) {
   };
 }
 
-/** At most `max` tries per `ms` for each key (an address). */
-export function limiter(max, ms) {
+/** At most `max` tries per `ms` for each key (an address, an account). Remembers at most `keys` keys: the oldest is forgotten first. */
+export function limiter(max, ms, keys = 20000) {
   const seen = new Map();
   setInterval(() => { const now = Date.now(); for (const [k, v] of seen) if (v.until < now) seen.delete(k); }, 60000).unref();
   return (key) => {
     const now = Date.now();
+    key = String(key);
     let v = seen.get(key);
-    if (!v || v.until < now) seen.set(key, v = { n: 0, until: now + ms });
+    if (!v || v.until < now) {
+      seen.delete(key);
+      if (seen.size >= keys) seen.delete(seen.keys().next().value);
+      seen.set(key, v = { n: 0, until: now + ms });
+    }
     return ++v.n <= max;
   };
 }

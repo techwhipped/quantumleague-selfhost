@@ -54,7 +54,7 @@ public sealed class Settings
 
     public void Save()
     {
-        try { Remember(); Directory.CreateDirectory(Folder); 
+        try { Remember(); if (OperatingSystem.IsWindows()) Directory.CreateDirectory(Folder); else Directory.CreateDirectory(Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); 
               using (var f = new FileStream(FilePath + ".tmp", OperatingSystem.IsWindows() ? new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write } : new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite }))
                   f.Write(JsonSerializer.SerializeToUtf8Bytes(this));
               File.Move(FilePath + ".tmp", FilePath, true); }
@@ -117,7 +117,21 @@ public sealed class Told(string message, int status = 0) : Exception(message) { 
 
 public sealed class Backend(Settings s)
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    // No redirects: a sign-in is never carried to another address, or from https to http. Certificates are checked as Windows/Linux check them.
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
+
+    /// <summary>This PC, or a home or VPN network (private IPv4, Tailscale's 100.64/10, IPv6 local): plain HTTP there is the host's own network.</summary>
+    public static bool IsPrivateHost(string host)
+    {
+        host = host.Trim('[', ']');
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!System.Net.IPAddress.TryParse(host, out var ip)) return false;
+        if (System.Net.IPAddress.IsLoopback(ip)) return true;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6) return ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal;
+        var b = ip.GetAddressBytes();
+        return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 100 && b[1] >= 64 && b[1] <= 127) || (b[0] == 169 && b[1] == 254);
+    }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static string AddressFromLink(string? arg)
@@ -129,14 +143,19 @@ public sealed class Backend(Settings s)
         return Regex.IsMatch(x, @"^(https?://)?[A-Za-z0-9.\-\[\]:]{1,200}$") ? x : "";
     }
 
-    /// <summary>Finds a community: an address with or without http:// and port.</summary>
+    /// <summary>Finds a community: an address with or without https:// and port. Plain HTTP is tried by itself only on this PC or a home/VPN
+    /// network; for an internet address the player types http:// on purpose (the host then has no https, and sign-ins travel unprotected).</summary>
     public static async Task<(string Address, string Name)> FindAsync(string input)
     {
         input = AddressFromLink(input) is { Length: > 0 } l ? l : (input ?? "").Trim().TrimEnd('/');
         if (!Regex.IsMatch(input, @"^(https?://)?[A-Za-z0-9.\-\[\]:]{1,200}$")) throw new Told("Type the address your host gave you, like 203.0.113.10 or play.example.com.");
         var full = Regex.IsMatch(input, "^https?://", RegexOptions.IgnoreCase);
         var port = Regex.IsMatch(input, @":\d{1,5}$");
-        foreach (var a in full ? new[] { input } : port ? new[] { "http://" + input, "https://" + input } : new[] { "https://" + input, $"http://{input}:8090" })
+        var host = Regex.Replace(input, @"^https?://", "", RegexOptions.IgnoreCase);
+        host = host.StartsWith('[') ? host[..(host.IndexOf(']') + 1)] : Regex.Replace(host, @":\d{1,5}$", "");
+        var near = IsPrivateHost(host);
+        var tries = full ? new[] { input } : port ? (near ? new[] { "http://" + input, "https://" + input } : new[] { "https://" + input }) : (near ? new[] { "https://" + input, $"http://{input}:8090" } : new[] { "https://" + input });
+        foreach (var a in tries)
         {
             try
             {
@@ -146,6 +165,7 @@ public sealed class Backend(Settings s)
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException) { }
         }
+        if (!full && !near) throw new Told($"No Quantum League community answers at https://{input}. If your host has no https, type http://{input}{(port ? "" : ":8090")} (sign-ins then travel unprotected).");
         throw new Told($"No Quantum League community answers at {input}. Check the address, and that your host's PC is on.");
     }
 

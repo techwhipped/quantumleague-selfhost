@@ -7,7 +7,7 @@ FILES = [
     'README.md', 'SELF-HOSTING.md', 'NOT-INCLUDED.md', 'SECURITY.md', 'CREDITS.md', 'LICENSE', 'Install.bat', 'Install-Server.bat', 'Start.bat', 'Stop.bat',
     'setup/install.ps1', 'setup/run.ps1', 'setup/node.ps1', 'setup/runtime.ps1', 'setup/install-linux.sh', 'setup/start.sh', 'setup/stop.sh',
     'backend/server.mjs', 'backend/setup.mjs', 'backend/admin.html', 'backend/make-catalog.mjs',
-    'backend/src/store.mjs', 'backend/src/matches.mjs', 'backend/src/game.mjs', 'backend/src/api.mjs',
+    'backend/src/store.mjs', 'backend/src/matches.mjs', 'backend/src/game.mjs', 'backend/src/api.mjs', 'backend/src/security.mjs', 'backend/enroll.mjs', 'SECURITY-DEPLOYMENT.md',
     'backend/public/logo.png', 'backend/public/banner.png', 'backend/public/hero.png', 'backend/public/mark.png',
     'agent/agent.mjs', 'agent/platform.mjs', 'agent/match-log.mjs',
 ]

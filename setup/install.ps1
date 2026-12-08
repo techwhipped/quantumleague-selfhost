@@ -1,11 +1,13 @@
 # Sets up Quantum League Self-Host on this PC (run by Install.bat).
 #   -Name "My League"   the community's name                 -Open   let other PCs in (asks for administrator rights once, for the firewall)
 #   -Port <number>      the backend's port (default: 8090, or the one you set before)
-#   -Machine            only a server machine, for a community on another PC: -Backend http://its.address:8090 -Key <its key>
+#   -Machine            only a server machine, for a community on another PC: -Backend https://its.address -Code <one-time code from its admin page>
+#                       (-Key <the old shared key> still works where the community has not switched it off; -AllowHttp: plain http:// over the internet)
 #   -Address <ip>       what players connect to for matches on this PC (default: where they reach the backend / where this PC calls from)
-#   -AtBoot             start at boot, before anyone signs in (a server PC): a scheduled task as SYSTEM
+#   -AtBoot             start at boot, before anyone signs in (a server PC): a scheduled task as SYSTEM. The folder is then made writable only by
+#                       administrators, because SYSTEM runs the scripts in it.
 #   -Game <exe>  -Capacity <matches at the same time>  -Quiet
-param([string]$Name, [switch]$Open, [switch]$Machine, [string]$Backend, [string]$Key, [string]$Game, [int]$Capacity, [int]$Port, [string]$Address, [switch]$AtBoot, [switch]$Quiet, [switch]$Firewall, [switch]$Boot, [switch]$Parts, [switch]$MachineOnly)
+param([string]$Name, [switch]$Open, [switch]$Machine, [string]$Backend, [string]$Key, [string]$Code, [switch]$AllowHttp, [string]$Game, [int]$Capacity, [int]$Port, [string]$Address, [switch]$AtBoot, [switch]$Quiet, [switch]$Firewall, [switch]$Boot, [switch]$Parts, [switch]$MachineOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $exe = 'TimeWatch\TimeWatch\Binaries\Win64\TimeWatch-Win64-Shipping.exe'
@@ -22,6 +24,9 @@ if ($Firewall -or $Boot -or $Parts) {   # the part that needs administrator righ
         $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$root\setup\run.ps1`"" -WorkingDirectory $root
         $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
         Register-ScheduledTask -TaskName 'QuantumLeague-SelfHost' -Action $act -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -RunLevel Highest) -Settings $set | Out-Null
+        # SYSTEM runs run.ps1 and Node.js from this folder: only administrators and SYSTEM may change it (everyone may read and run it)
+        & icacls.exe $root /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /T /C /Q | Out-Null
+        if ($LASTEXITCODE) { throw "the folder's permissions could not be set (icacls $LASTEXITCODE)" }
     }
     exit 0
 }
@@ -71,10 +76,17 @@ if (-not $Machine) {
     if ($code) { Stop-Here 'The backend could not be set up.' }
     & $node "$root\backend\make-catalog.mjs" $Game | ForEach-Object { Say $_ }
     if ($LASTEXITCODE) { Stop-Here 'Use your own, complete copy of the game (build 6540531).' }
-    $made = [IO.File]::ReadAllText($configFile) | ConvertFrom-Json; $Key = $made.agentKey; $Backend = "http://127.0.0.1:$Port"
+    $made = [IO.File]::ReadAllText($configFile) | ConvertFrom-Json; $Key = ''; $Code = ''; $Backend = "http://127.0.0.1:$Port"   # this PC's own machine is enrolled straight into the backend below
 } else {
-    if (-not $Backend) { $Backend = (Read-Host 'The community''s address (like http://203.0.113.10:8090)').Trim().TrimEnd('/') }
-    if (-not $Key) { $Key = (Read-Host 'Its server machine key (admin page, Server machines)').Trim() }
+    if (-not $Backend) { $Backend = (Read-Host 'The community''s address (like https://play.example.com)').Trim().TrimEnd('/') }
+    if (-not $Code -and -not $Key) { $Code = (Read-Host 'A one-time code from its admin page (Server machines > Add a machine)').Trim() }
+    # its credential must not travel in the open: https, or plain http only on this PC or a home/VPN network, unless the host accepts the risk
+    try { $u = [Uri]$Backend } catch { Stop-Here "$Backend is not an address." }
+    $private = $u.Host -match '^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)'
+    if ($u.Scheme -eq 'http' -and -not $private -and -not $AllowHttp) {
+        if ($Quiet -or -not (Yes "$Backend is plain HTTP over the internet: this PC's credential could be read on the way. Use it anyway?")) { Stop-Here 'Use the community''s https:// address (or -AllowHttp).' }
+        $AllowHttp = $true
+    } elseif ($u.Scheme -notin 'http', 'https') { Stop-Here 'The address must start with https:// (or http:// on your own network).' }
     try { $null = Invoke-RestMethod "$Backend/ql.json" -TimeoutSec 8; Say "Community found at $Backend" Green } catch { Say "No community answers at $Backend yet - it is set anyway; check the address." Yellow }
     if (-not $Address -and -not $Quiet) {
         $lan = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4Address.IPAddress
@@ -87,10 +99,12 @@ New-Item -ItemType Directory -Force "$root\agent\data" | Out-Null
 $agentFile = "$root\agent\data\agent.json"
 $a = @{}
 if (Test-Path $agentFile) { ([IO.File]::ReadAllText($agentFile) | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $a[$_.Name] = $_.Value } }
-$a.backend = $Backend; $a.key = $Key; $a.game = $Game; $a.bind = $(if ($Open) { '0.0.0.0' } else { '127.0.0.1' })
+$a.backend = $Backend; $a.game = $Game; $a.allowHttp = [bool]$AllowHttp
+if ($Code -or $Key) { $a.token = ''; $a.code = $Code; $a.key = $Key } $a.bind = $(if ($Open) { '0.0.0.0' } else { '127.0.0.1' })
 if ($Capacity) { $a.capacity = $Capacity }
 if ($Address) { $a.address = $Address }
 [IO.File]::WriteAllText($agentFile, ($a | ConvertTo-Json))
+if (-not $Machine) { & $node "$root\backend\enroll.mjs" | ForEach-Object { Say $_ }; if ($LASTEXITCODE) { Stop-Here 'The server machine on this PC could not be enrolled.' } }
 
 if ($Machine) { Set-Content "$root\MACHINE-ONLY.txt" 'This PC only runs matches, for a community on another PC.' } else { Remove-Item "$root\MACHINE-ONLY.txt" -ErrorAction SilentlyContinue }
 
@@ -108,7 +122,10 @@ if ($AtBoot) { $elevate += '-Boot' }
 if ($Machine) { $elevate += '-MachineOnly' }
 if ($elevate.Count -gt 1 -or ($elevate.Count -eq 1 -and $elevate[0] -ne '-MachineOnly')) {
     Say 'Windows asks for permission...'
-    try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") + $elevate) }
+    try {
+        $p = Start-Process powershell -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"") + $elevate)
+        if ($p.ExitCode) { Say "Some of it failed (code $($p.ExitCode)): check the firewall rules and the scheduled task QuantumLeague-SelfHost, or run this again." Red; if ($AtBoot -and -not (Get-ScheduledTask -TaskName 'QuantumLeague-SelfHost' -ErrorAction SilentlyContinue)) { $AtBoot = $false } }
+    }
     catch { Say 'Not allowed: the firewall, start at boot and Windows parts were not changed.' Yellow; $AtBoot = $false }
 }
 $lacking = Get-MissingParts
@@ -135,5 +152,6 @@ if (-not $Machine) {
         try { $fw = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct -ErrorAction Stop | ForEach-Object displayName | Select-Object -Unique) } catch { $fw = @() }
         if ($fw.Count) { Say "This PC also has $($fw -join ', '). Allow incoming TCP $Port and UDP 17800-17863 there too, or nobody else can connect." Yellow }
         Say "Players elsewhere need your router to pass TCP $Port and UDP 17800-17863 on to this PC."
+        Say 'For players on the internet, put https in front of it (SECURITY-DEPLOYMENT.md): their sign-ins then cannot be read on the way.' Yellow
     }
 }

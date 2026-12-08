@@ -1,9 +1,14 @@
 // Settings: node setup.mjs [--name "My League"] [--port 8090] [--bind 127.0.0.1 | 0.0.0.0]
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashPassword, keepSetupCode, openStore } from './src/store.mjs';
 const arg = (k) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] || '' : ''; };
-const s = openStore(process.env.QL_DATA || path.join(path.dirname(fileURLToPath(import.meta.url)), 'data'));
+const dataDir = process.env.QL_DATA || path.join(path.dirname(fileURLToPath(import.meta.url)), 'data');
+// a new install has no shared server machine key at all: every machine gets its own credential (this PC's by enroll.mjs, others by a code)
+const fresh = !fs.existsSync(path.join(dataDir, 'config.json'));
+const s = openStore(dataDir);
+if (fresh) { s.config.legacyAgentKey = false; delete s.config.agentKey; }
 if (arg('name')) s.config.name = arg('name').slice(0, 40);
 if (arg('port')) s.config.port = Number(arg('port'));
 if (arg('bind')) s.config.bind = arg('bind');

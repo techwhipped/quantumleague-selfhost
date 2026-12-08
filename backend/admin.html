@@ -274,7 +274,12 @@ const PAGES = {
   history: () => `${head('League', 'Results', 'The last 50 matches.')}${results(50)}`,
   servers: () => `${head('Manage', 'Server machines', 'The PCs that run match servers. A new match goes to the machine with the most room.')}
     ${machines()}
-    <div class="panel"><div class="section"><span class="label">Add a machine</span></div><p class="t2" style="margin:0 0 16px">Run <code>Install.bat -Machine</code> on the new PC and give it this key.</p><button class="btn" id="showkey">Show the key</button> <code id="key" class="hide"></code></div>`,
+    <div class="panel"><div class="section"><span class="label">Add a machine</span></div><p class="t2" style="margin:0 0 16px">Make a one-time code (it works once, for 30 minutes), then on the new PC run <code>Install.bat -Machine -Backend ${esc(location.origin)} -Code THE-CODE</code> (Linux: <code>install-linux.sh --machine --backend ${esc(location.origin)} --code THE-CODE</code>). Each machine gets its own credential.</p>${act('machine-code', 'Make a code', {}, 'main')}</div>
+    <div class="panel"><div class="section"><span class="label">Enrolled machines</span></div><p class="t2" style="margin:0 0 16px">Removing one stops its credential at once and closes its matches. It can come back only with a new code.</p>
+      ${table(['Machine', 'Enrolled', 'State', '>'], data.machines.map((m) => [`<b>${esc(m.name)}</b><div class="dim" style="font-size:12px">${esc(m.id)}</div>`, `<span class="dim">${ago(m.created)} · ${esc(m.by)}</span>`, (m.connected ? '<span class="tag good">Connected</span>' : '<span class="tag idle">Not connected</span>') + (m.updated ? '' : ' <span class="tag warn">uses the shared key</span>'), act('machine-remove', 'Remove', { id: m.id, name: m.name }, 'bad')]), 'No machine has its own credential yet.')}</div>
+    <div class="panel"><div class="section"><span class="label">The old shared key</span></div>${data.legacyKey
+      ? `<p class="t2" style="margin:0 0 16px">Still on, so machines set up before per-machine credentials keep working. Each one that connects with it gets its own credential; update every machine, then switch the key off.</p><button class="btn" id="showkey">Show the key</button> ${act('legacy-key', 'Switch it off', { on: false }, 'bad')} <code id="key" class="hide"></code>`
+      : `<p class="t2" style="margin:0 0 16px">Off: every machine needs its own credential.</p>${act('legacy-key', 'Switch it on again', { on: true })}`}</div>`,
   players() {
     const rows = data.players.filter((p) => p.name.toLowerCase().includes(find)).slice(0, 200).map((p) => [
       `<div class="who-cell">${av(p.name)}<div><b>${esc(p.name)}</b>${p.banned && p.banReason ? `<div style="color:var(--bad);font-size:12px">${esc(p.banReason)}</div>` : ''}</div></div>`,
@@ -345,7 +350,7 @@ $('loginForm').onsubmit = async (e) => {
   try { token = sessionStorage.qlAdmin = (await api(firstRun ? 'create-first' : 'login', { username: $('un').value.trim(), password: $('pw').value, setup: setup || $('setup').value })).token; if (setup) { setup = ''; history.replaceState(null, '', '/admin'); } $('pw').value = $('pw2').value = ''; show(); refresh(); }
   catch (x) { if (firstRun && /setup code/.test(x.message)) { setup = ''; $('setupRow').classList.remove('hide'); } say(x.message); }
 };
-$('out').onclick = () => { token = ''; delete sessionStorage.qlAdmin; show(); };
+$('out').onclick = async () => { try { await api('logout'); } catch { /* signed out here anyway */ } token = ''; delete sessionStorage.qlAdmin; show(); };
 document.querySelectorAll('nav [data-page]').forEach((b) => b.onclick = () => { page = b.dataset.page; location.hash = page; editing = false; draw(); window.scrollTo(0, 0); });
 document.addEventListener('input', (e) => { if (e.target.id === 'find') { find = e.target.value.toLowerCase(); draw(); } else if (e.target.closest('#settings, #myAccount, #addAdmin')) editing = true; });
 document.addEventListener('submit', async (e) => {
@@ -372,8 +377,10 @@ document.addEventListener('click', async (e) => {
   if (what === 'ban' && o.banned) { const r = await ask(`Ban ${o.name}?`, 'They are taken out of any search and their game is signed out. Their launcher stays signed in and shows the ban and the reason.', 'Reason (they see it)', 'Ban', true); if (r === null) return; o.reason = r; }
   if (what === 'sign-in-code' && (await ask(`Sign-in code for ${o.name}?`, 'They are signed out everywhere until they type the code into their launcher.', '', 'Make a code')) === null) return;
   if (what === 'remove-admin' && (await ask(`Remove admin ${o.username}?`, 'They are signed out and cannot sign in again.', '', 'Remove', true)) === null) return;
+  if (what === 'machine-remove' && (await ask(`Remove ${o.name}?`, 'Its credential stops working at once and its matches close.', '', 'Remove', true)) === null) return;
+  if (what === 'legacy-key' && !o.on && (await ask('Switch the shared key off?', 'Machines that still use it stop working until you give each one a code.', '', 'Switch off', true)) === null) return;
   if (what === 'end-match' && o.winner === undefined && (await ask('Close this match?', 'The match server is closed and the match does not count.', '', 'Close match', true)) === null) return;
-  try { const r = await api(what, o); if (r.code) await ask(`Sign-in code for ${o.name}`, `${r.code}  (works once, for 30 minutes)`, '', 'Done'); refresh(); } catch (x) { say(x.message); }
+  try { const r = await api(what, o); if (r.code) await ask(what === 'machine-code' ? 'Code for a new server machine' : `Sign-in code for ${o.name}`, `${r.code}  (works once, for 30 minutes)`, '', 'Done'); refresh(); } catch (x) { say(x.message); }
 });
 show(); refresh(); setInterval(refresh, 3000);
 </script>

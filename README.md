@@ -26,6 +26,7 @@ Download the launcher from [Releases](https://github.com/techwhipped/quantumleag
 | [`test/`](test/) | `e2e.mjs`: real matches with hidden copies of the game, every mode. | [Tests](#tests) |
 | [Releases](../../releases) | `QuantumLeague-SelfHost-Server-*.zip`: the ready-built server kit (both systems). `QuantumLeague-Revival-*`: the launcher for players (Windows and Linux). | |
 | [`SELF-HOSTING.md`](SELF-HOSTING.md) | The whole path, end to end. | start here |
+| [`SECURITY-DEPLOYMENT.md`](SECURITY-DEPLOYMENT.md) | https, who may use plain HTTP, server machine credentials, a private admin page, and moving from the shared key. | before going public |
 | [`NOT-INCLUDED.md`](NOT-INCLUDED.md) | What isn't in this repository and why. | |
 | [`CREDITS.md`](CREDITS.md) | Who made this possible. | |
 

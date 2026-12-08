@@ -25,4 +25,5 @@ with it. We answer within a few days.
 - The first admin account is made on the backend's own PC, or from another PC with the setup code the installer shows.
   Make it right after installing.
 - Before opening your server to the internet, follow [Before you go public](SELF-HOSTING.md#6-before-you-go-public).
-- Keep `backend/data` and `agent/data` private: they hold players' sessions and your server machine key.
+- Keep `backend/data` and `agent/data` private: they hold players' sessions and your server machines' credentials.
+- Players on the internet: put https in front of the backend. [SECURITY-DEPLOYMENT.md](SECURITY-DEPLOYMENT.md) shows how.

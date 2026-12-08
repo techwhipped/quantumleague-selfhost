@@ -20,6 +20,11 @@ export const queueOf = (rule) => ({ ranked: /rank/i.test(rule || ''), size: /dou
 export const modeName = (m) => m.custom ? 'Custom' : m.priv ? `Party ${m.size === 2 ? 'duos' : 'solos'}` : `${m.ranked ? 'Ranked' : 'Casual'} ${m.size === 2 ? 'duos' : 'solos'}`;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, Number(v) || 0));
+// What a server machine may report: checked here, because a machine is not trusted with anything but its own matches.
+const HOST = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$|^[0-9a-fA-F:.]{2,45}$/;
+const STATES = new Set(['starting', 'ready', 'playing', 'ended', 'closed']);
+const names = (x) => (Array.isArray(x) ? x.slice(0, 16).map((n) => String(n).slice(0, 64)) : []);
+export const cleanAddress = (a) => { a = String(a || '').trim(); return a.length <= 100 && HOST.test(a) ? a : ''; };
 // The game works out the level it shows from XP, on its own curve. Ours is 1000 XP a level from START_LEVEL: this turns our XP into the XP its curve
 // has at the same level (and the same part of the way to the next one), so the game and the launcher show the same level.
 const curve = (level) => 60.5 * level * level + 4236 * level - 7856;
@@ -59,13 +64,14 @@ export function createMatches(store, rewardTiers, now = Date.now) {
 
   /** A box asks for work every second and says how its matches are doing. */
   function boxPoll(body, remote) {
-    const id = String(body.id || '').slice(0, 64);
-    if (!id) return { success: false };
+    const id = String(body.id || '');
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return { success: false };
     const known = boxes.get(id), name = String(body.name || id).slice(0, 40);
     if (!known) log(`server machine "${name}" connected (${remote}), room for ${clamp(body.capacity, 1, 64)} matches`);
-    boxes.set(id, { paused: false, ...known, id, name, capacity: clamp(body.capacity, 1, 64), address: String(body.address || '').slice(0, 100), problem: String(body.problem || '').slice(0, 300), remote, lastSeen: now() });
+    boxes.set(id, { paused: false, ...known, id, name, capacity: clamp(body.capacity, 1, 64), address: cleanAddress(body.address), problem: String(body.problem || '').slice(0, 300), remote, lastSeen: now() });
     const reported = new Set(), stop = [], cmd = [], start = [];
-    for (const r of Array.isArray(body.matches) ? body.matches : []) {
+    for (const r of Array.isArray(body.matches) ? body.matches.slice(0, 128) : []) {
+      if (!r || typeof r !== 'object' || typeof r.id !== 'string' || r.id.length > 64) continue;
       const m = matches.get(r.id);
       if (m && m.box === id) { reported.add(m.id); update(m, r); }
       if (!m || m.box !== id || m.state === 'closed') stop.push(r.id);
@@ -83,12 +89,14 @@ export function createMatches(store, rewardTiers, now = Date.now) {
   }
 
   function update(m, r) {
-    m.port = Number(r.port) || m.port;
-    m.joined = new Set((r.joined || []).map((n) => String(n).toLowerCase()));
-    m.left = new Set((r.left || []).map((n) => String(n).toLowerCase()));
+    const port = Number(r.port);
+    if (Number.isInteger(port) && port >= 1024 && port <= 65535) m.port = port;
+    if (!STATES.has(r.state)) return;
+    m.joined = new Set(names(r.joined).map((n) => n.toLowerCase()));
+    m.left = new Set(names(r.left).map((n) => n.toLowerCase()));
     if (r.state === 'ready' && m.state === 'starting') { m.state = 'ready'; log(`match ${m.id}: server ready after ${Math.round((now() - m.created) / 1000)} s`); }
     if (r.state === 'playing' && ['starting', 'ready'].includes(m.state)) m.state = 'playing';
-    if (r.state === 'closed') return close(m, r.error || 'the server closed');
+    if (r.state === 'closed') return close(m, String(r.error || 'the server closed').slice(0, 200));
     // a whole team left while it was running: it gives up
     if (m.state === 'playing' && !m.forfeited && [0, 1].every((t) => m.players.some((p) => p.team === t))) {
       const gone = [0, 1].filter((t) => m.players.filter((p) => p.team === t).every((p) => m.left.has(low(p.userId))));

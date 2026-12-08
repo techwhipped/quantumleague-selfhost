@@ -1,0 +1,28 @@
+name: test
+on:
+  push:
+    branches: [master]
+  pull_request:
+# read-only: this workflow builds and tests, it never publishes, signs or writes anything
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - run: node --version
+      - run: node --test backend/test/backend.test.mjs backend/test/security.test.mjs
+      - run: sh -n setup/install-linux.sh && sh -n setup/start.sh && sh -n setup/stop.sh
+  launcher:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { persist-credentials: false }
+      - run: dotnet build launcher -c Release
+      - shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem setup -Filter *.ps1) { $e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$e); if ($e) { $e; exit 1 } }
