@@ -93,6 +93,8 @@ How to set it up: [**Keep your home address private**](SELF-HOSTING.md#keep-your
 Friends on your own network, or on a private one, are fine as it is. Before you post your address anywhere:
 
 - [ ] **Don't host a public server on your home PC.** Players can see the address of the machine their match runs on.
+- [ ] **Hosting at home for friends? Use [Tailscale](https://tailscale.com/) or [Radmin VPN](https://www.radmin-vpn.com/)** instead of
+      giving out your home address. For a public server, use a hosting provider.
 - [ ] **Put the backend behind Cloudflare.** It adds HTTPS and hides the backend's address.
 - [ ] **Put match servers behind game DDoS protection,** like X4B. Cloudflare's normal proxy does **not** cover matches.
 - [ ] **Close every port you don't need.**
