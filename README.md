@@ -1,7 +1,7 @@
 # Quantum League Revival (self-host edition)
 
 ![JavaScript](https://img.shields.io/badge/JavaScript-Node.js-339933?logo=nodedotjs&logoColor=white) ![C#](https://img.shields.io/badge/C%23-.NET_8-512BD4?logo=dotnet&logoColor=white) ![C++](https://img.shields.io/badge/C%2B%2B-game_mod-00599C?logo=cplusplus&logoColor=white) ![PowerShell](https://img.shields.io/badge/PowerShell-setup-5391FE?logo=powershell&logoColor=white) ![Shell](https://img.shields.io/badge/Shell-Linux_setup-4EAA25?logo=gnubash&logoColor=white)
-![UI](https://img.shields.io/badge/UI-Avalonia-8B44AC?logo=avaloniaui&logoColor=white) ![Platforms](https://img.shields.io/badge/Platforms-Windows_%7C_Linux-0078D6?logo=windows&logoColor=white) ![License](https://img.shields.io/badge/License-GPL--3.0-blue?logo=gnu&logoColor=white) ![Release](https://img.shields.io/badge/Release-1.0.2-orange?logo=github&logoColor=white) ![Game build](https://img.shields.io/badge/Game_build-6540531-555555?logo=steam&logoColor=white)
+![UI](https://img.shields.io/badge/UI-Avalonia-8B44AC?logo=avaloniaui&logoColor=white) ![Platforms](https://img.shields.io/badge/Platforms-Windows_%7C_Linux-0078D6?logo=windows&logoColor=white) ![License](https://img.shields.io/badge/License-GPL--3.0-blue?logo=gnu&logoColor=white) ![Release](https://img.shields.io/badge/Release-1.0.2_beta-orange?logo=github&logoColor=white) ![Game build](https://img.shields.io/badge/Game_build-6540531-555555?logo=steam&logoColor=white)
 
 Quantum League Revival brings Quantum League back: casual and ranked, solos and duos, custom matches, parties and
 ratings, on servers anyone can run. This repository holds everything a community needs: the backend, the server
