@@ -33,6 +33,7 @@ async function backend(t, capacity = 4) {
   await box();
   return { ...b, base, post, box, player, admin };
 }
+const join = (b, p, code) => b.matches.joinRoom(b.store.players[p.id], code);
 const result = (b, m, win, lose) => b.post(`/m/${m.id}.${m.secret}/server-matchresult`, { matchresult: { winnerTeam: win.map((p) => ({ userId: p.id, bonusXP: 50 })), loserTeam: lose.map((p) => ({ userId: p.id })), endGameReason: 'MatchComplete' } });
 
 test('ranked solos from search to rating', async (t) => {
@@ -117,14 +118,14 @@ test('custom rooms: settings, code, join', async (t) => {
   assert.equal((await a.g('gamesession-poll', { ticketid: matchingticket })).Status, 'PENDING');
   await b.box([{ id: m.id, state: 'ready', port: 17801 }]);
   assert.equal((await a.g('gamesession-poll', { ticketid: matchingticket })).Status, 'FULFILLED');
-  const code = (await b.post('/api/me', {}, a.token)).myRoom;
+  const code = (await b.post('/api/me', {}, a.token)).lobby?.code || '';
   assert.match(code, /^\d{4}$/);
-  assert.equal((await b.post('/api/room-join', { code: '0000' }, c.token)).status, 400);
-  assert.equal((await b.post('/api/room-join', { code }, c.token)).ok, true);
+  assert.equal(join(b, c, '0000') !== "", true);
+  assert.equal(join(b, c, code), "");
   const tk = await c.play('RankedSingles');
   assert.equal((await c.poll(tk)).Port, 17801);
   assert.deepEqual((await b.box([{ id: m.id, state: 'ready', port: 17801 }])).start[0].roster.map((p) => [p.name, p.team]), [['Anna', 0], ['Carl', 1]]);
-  assert.equal((await b.post('/api/room-join', { code }, d.token)).error, 'That room is full.');
+  assert.equal(join(b, d, code), 'That room is full.');
   const r = await result(b, m, [a], [c]);
   assert.equal(r[a.id].new.scoreEntry.score, 0, 'custom matches do not change the rating');
 });
@@ -202,7 +203,7 @@ test('parties: 1v1 against each other, a duo team, the leader custom room', asyn
   await b.box([{ id: m.id, state: 'closed' }]);
   // custom: the leader's room
   await a.g('lobby-steam', { lobbyid: 'z', matchData: JSON.stringify({ levelName: 'Level_Chronos', playerCountPerTeam: 1, teams: [{ playersIDs: [a.id] }, { playersIDs: [] }] }) });
-  const room = (await b.post('/api/me', {}, a.token)).myRoom;
+  const room = (await b.post('/api/me', {}, a.token)).lobby?.code || '';
   assert.equal((await b.post('/api/me', {}, c.token)).room, room);
   await b.post('/api/party-leave', {}, c.token);
   assert.equal((await b.post('/api/me', {}, a.token)).party, null);
@@ -299,4 +300,149 @@ test('an admin stays signed in when the backend restarts', async () => {
   assert.equal((await run((post) => post('accounts', {}, token))).me, 'boss');
   assert.equal((await run((post) => post('accounts', {}, 'made-up'))).status, 401);
   assert.equal((await run((post) => post('accounts', {}, 'constructor'))).status, 401);
+});
+
+test('room codes: never shared, never reused, and gone when the match is over', async (t) => {
+  const b = await backend(t, 8), [a, c, d] = [await b.player('Anna'), await b.player('Carl'), await b.player('Dora')];
+  const host = (p, lobbyid) => p.g('lobby-steam', { lobbyid, matchData: { levelName: 'Level_QuantumArena_C', matchType: 'CustomMatch', playerCountPerTeam: 1 } });
+  const code = async (p) => (await b.post('/api/me', {}, p.token)).lobby?.code || '';
+  await host(a, 'one'); await host(c, 'two');
+  const [one, two] = [await code(a), await code(c)];
+  assert.match(one, /^\d{4}$/); assert.notEqual(one, two);
+  // Dora types Anna's code and waits; Anna makes a new room: new code, and the old one leads nowhere
+  join(b, d, one);
+  await host(a, 'three');
+  const three = await code(a);
+  assert.ok(three && three !== one && three !== two);
+  assert.equal((await b.post('/api/me', {}, d.token)).room, '');
+  assert.equal(join(b, d, one), 'There is no room with that code.');
+  // the match ends: its code ends with it, even while its server is still open
+  const m = (await b.box()).start.find((x) => x.roster.some((r) => r.name === 'Carl'));
+  await b.box([{ id: m.id, state: 'playing', port: 17800 }]);
+  join(b, d, two);
+  await result(b, m, [c], []);
+  assert.equal(await code(c), '');
+  assert.equal((await b.post('/api/me', {}, d.token)).room, '');
+  assert.equal(join(b, d, two) !== "", true);
+  // many rooms in a row: never a code twice
+  const seen = new Set([one, two, three]);
+  for (let i = 0; i < 60; i++) { await host(a, 'x' + i); const x = await code(a); assert.ok(x && !seen.has(x)); seen.add(x); await b.box(); }
+});
+
+test('a room before the match: seats, kicking, and Start takes them along', async (t) => {
+  const b = await backend(t), [a, c, d] = [await b.player('Anna'), await b.player('Carl'), await b.player('Dora')];
+  const lobby = async (p) => (await b.post('/api/me', {}, p.token)).lobby;
+  await b.post('/api/room-open', {}, a.token);
+  const { code, mine, started } = await lobby(a);
+  assert.match(code, /^\d{4}$/); assert.ok(mine); assert.equal(started, false);
+  await b.post('/api/room-open', {}, a.token);
+  assert.equal((await lobby(a)).code, code, 'opening it again keeps the room');
+  join(b, c, code); join(b, d, code);
+  const seats = async () => Object.fromEntries((await lobby(a)).seats.map((s) => [s.name, s.team]));
+  assert.deepEqual(await seats(), { Anna: 0, Carl: 1, Dora: 0 });
+  await b.post('/api/room-seat', { team: 1 }, d.token);
+  assert.deepEqual(await seats(), { Anna: 0, Carl: 1, Dora: 1 });
+  await b.post('/api/room-seat', { team: 1 }, a.token);   // alone on team 1, team 2 is full: changes places with someone there
+  assert.deepEqual(await seats(), { Anna: 1, Carl: 0, Dora: 1 });
+  await b.post('/api/room-seat', { team: 0 }, a.token);
+  assert.deepEqual(await seats(), { Anna: 0, Carl: 0, Dora: 1 });
+  assert.equal((await b.post('/api/room-kick', { name: 'Anna' }, c.token)).status, 400, 'only the host');
+  await b.post('/api/room-kick', { name: 'Carl' }, a.token);
+  assert.equal(await lobby(c), null);
+  // Start, in the game: the seats are the teams
+  const r = await a.g('lobby-steam', { lobbyid: 'x', matchData: { matchType: 'CustomMatch', levelName: 'Level_QuantumArena_C', playerCountPerTeam: 1, teams: [{ playersIDs: [a.id] }, { playersIDs: [] }] } });
+  const [m] = (await b.box()).start;
+  assert.deepEqual(m.roster.map((x) => [x.name, x.team]), [['Anna', 0], ['Dora', 1]]);
+  assert.equal((await lobby(a)).code, code);
+  await b.box([{ id: m.id, state: 'ready', port: 17800, joined: [] }]);
+  const td = await d.play('Single');
+  assert.equal((await d.poll(td)).Status, 'COMPLETED');
+  assert.equal((await a.g('gamesession-poll', { ticketid: r.matchingticket })).Status, 'FULFILLED');
+  await b.box([{ id: m.id, state: 'ready', port: 17800, joined: ['Dora'] }]);
+  assert.equal((await b.post('/api/room-seat', { team: 0 }, d.token)).error, 'You are already in the match.');
+});
+
+test('a room whose host leaves is gone; nobody in it goes anywhere', async (t) => {
+  const b = await backend(t), [a, c] = [await b.player('Anna'), await b.player('Carl')];
+  await b.post('/api/room-open', {}, a.token);
+  for (const who of [a, c]) {   // two players: switching swaps them, whoever presses it
+    join(b, c, (await b.post('/api/me', {}, a.token)).lobby.code);
+    const teams = async () => Object.fromEntries((await b.post('/api/me', {}, a.token)).lobby.seats.map((s) => [s.name, s.team])), was = await teams();
+    await b.post('/api/room-seat', { team: 1 - was[who.name] }, who.token);
+    assert.deepEqual(await teams(), { Anna: was.Carl, Carl: was.Anna });
+  }
+  const code = (await b.post('/api/me', {}, a.token)).lobby.code;
+  join(b, c, code);
+  const ticket = await c.play('Single');
+  assert.equal((await c.poll(ticket)).Status, 'SEARCHING', 'not started: Play is an ordinary search');
+  await c.g('matchmaking-stop', { ticketid: ticket });
+  await b.post('/api/room-leave', {}, a.token);
+  const me = await b.post('/api/me', {}, c.token);
+  assert.equal(me.lobby, null); assert.equal(me.room, '');
+});
+
+test('leaving a custom match touches no other match', async (t) => {
+  const b = await backend(t, 8), [a, c, d, e] = [await b.player('Anna'), await b.player('Carl'), await b.player('Dora'), await b.player('Emil')];
+  const host = (p, lobbyid) => p.g('lobby-steam', { lobbyid, matchData: { levelName: 'Level_QuantumArena_C', matchType: 'CustomMatch', playerCountPerTeam: 1 } });
+  const lobby = async (p) => (await b.post('/api/me', {}, p.token)).lobby;
+  await b.post('/api/room-open', {}, a.token); await b.post('/api/room-open', {}, d.token);
+  assert.equal(join(b, c, (await lobby(a)).code), ''); assert.equal(join(b, e, (await lobby(d)).code), '');
+  await host(a, 'one'); await host(d, 'two');
+  const start = (await b.box()).start, of = (n) => start.find((m) => m.roster.some((r) => r.name === n));
+  const one = of('Anna'), two = of('Dora');
+  const both = (first) => b.box([{ id: one.id, port: 17800, joined: ['Anna', 'Carl'], ...first }, { id: two.id, state: 'playing', port: 17801, joined: ['Dora', 'Emil'], left: [] }].filter((m) => m.state !== 'gone'));
+  const fine = async (why, r) => {
+    assert.ok(!r.stop.includes(two.id) && !r.cmd.some((x) => x.id === two.id), why);
+    const l = await lobby(e);
+    assert.equal(l?.state, 'playing', why); assert.equal(l.seats.length, 2, why);
+  };
+  await fine('both play', await both({ state: 'playing' }));
+  await b.post('/api/room-leave', {}, c.token); await c.g('login-userpass', { userName: 'Carl' });   // Carl's launcher leaves, his game restarts
+  const quit = await both({ state: 'playing', left: ['Carl'] });
+  await fine('a player left the other match', quit);
+  assert.deepEqual(quit.cmd, [{ id: one.id, cmd: 'forfeit 1' }], 'and whoever stayed there wins');
+  await b.post('/api/room-leave', {}, a.token); await a.g('matchmaking-stop', { ticketid: 'x' });
+  await fine('its host left too', await both({ state: 'playing', left: ['Anna', 'Carl'] }));
+  await fine('its server crashed', await both({ state: 'closed', error: 'the match server crashed', left: ['Anna', 'Carl'] }));
+  await host(a, 'three');
+  await fine('its host made a new one', await both({ state: 'gone' }));
+  assert.equal(await lobby(c), null);
+  assert.notEqual((await lobby(a)).code, (await lobby(d)).code);
+});
+
+test('spectators: everyone in the room sees them, and they are not put into the match', async (t) => {
+  const b = await backend(t), [a, c, d] = [await b.player('Anna'), await b.player('Carl'), await b.player('Dora')];
+  const lobby = async (p) => (await b.post('/api/me', {}, p.token)).lobby, seats = async (p) => Object.fromEntries((await lobby(p)).seats.map((s) => [s.name, s.team]));
+  await b.post('/api/room-open', {}, a.token);
+  const { code } = await lobby(a);
+  join(b, c, code); join(b, d, code);
+  await b.post('/api/room-seat', { team: 2 }, d.token);
+  for (const p of [a, c, d]) assert.deepEqual(await seats(p), { Anna: 0, Carl: 1, Dora: 2 });
+  await b.post('/api/room-seat', { team: 0 }, d.token);
+  assert.deepEqual(await seats(a), { Anna: 0, Carl: 1, Dora: 0 }, 'and back to a team');
+  await b.post('/api/room-seat', { team: 2 }, d.token);
+  await a.g('lobby-steam', { lobbyid: 'x', matchData: { matchType: 'CustomMatch', levelName: 'Level_QuantumArena_C', playerCountPerTeam: 1 } });
+  const [m] = (await b.box()).start;
+  assert.equal(m.size, 1);
+  assert.deepEqual(m.roster.map((x) => x.name), ['Anna', 'Carl']);
+  assert.equal((await b.post('/api/me', {}, d.token)).room, '');
+  // the host only watching: whoever starts it plays
+  const [e, f] = [await b.player('Emil'), await b.player('Fay')];
+  await b.post('/api/room-open', {}, e.token); join(b, f, (await lobby(e)).code);
+  await b.post('/api/room-seat', { team: 2 }, e.token);
+  await e.g('lobby-steam', { lobbyid: 'y', matchData: { matchType: 'CustomMatch', levelName: 'Level_QuantumArena_C', playerCountPerTeam: 1 } });
+  const n = (await b.box()).start.find((x) => x.roster.some((y) => y.name === 'Emil'));
+  assert.deepEqual(Object.fromEntries(n.roster.map((x) => [x.name, x.team])), { Emil: 0, Fay: 1 });
+});
+
+test('the host\'s Custom Match settings reach everyone in the room, and only the host sets them', async (t) => {
+  const b = await backend(t), [a, c] = [await b.player('Anna'), await b.player('Carl')];
+  const lobby = async (p) => (await b.post('/api/me', {}, p.token)).lobby;
+  await b.post('/api/room-open', {}, a.token);
+  join(b, c, (await lobby(a)).code);
+  assert.equal((await lobby(c)).rules, '');
+  assert.equal((await b.post('/api/room-rules', { rules: '1 Level_QuantumArenaNight\n8 10\n4 1\nnot a rule\n12 x\n3 a;b' }, a.token)).status, 200);
+  assert.equal((await lobby(c)).rules, '1 Level_QuantumArenaNight\n8 10\n4 1', 'only well-formed lines');
+  assert.equal((await b.post('/api/room-rules', { rules: '4 3' }, c.token)).status, 400, 'a guest cannot');
+  assert.equal((await lobby(a)).rules, '1 Level_QuantumArenaNight\n8 10\n4 1');
 });

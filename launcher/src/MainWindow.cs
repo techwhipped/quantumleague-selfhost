@@ -48,12 +48,18 @@ public sealed class MainWindow : Window
         ("Ranked Solos", Icons.Trophy, 4, "One against one. Every win and loss moves your ranked rating."),
         ("Ranked Duos", Icons.Users, 5, "Two against two, for your ranked rating."),
     };
-    private static readonly (string Key, string Label)[] Tabs = { ("play", "Play"), ("matchmaking", "Matchmaking"), ("rooms", "Custom Rooms"), ("ranks", "Leaderboard"), ("history", "History"), ("friends", "Friends") };
+    private static readonly (string Key, string Label)[] Tabs = { ("play", "Play"), ("matchmaking", "Matchmaking"), ("ranks", "Leaderboard"), ("history", "History"), ("friends", "Friends") };
 
     public MainWindow()
     {
         Title = "Quantum League Revival"; Width = 1440; Height = 900; MinWidth = 720; MinHeight = 440;
         Background = Ui.Bg; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        // QL_LAUNCHER_WINDOW=x,y,w,h opens the window at that place and size (used to record on a second screen)
+        if (Environment.GetEnvironmentVariable("QL_LAUNCHER_WINDOW")?.Split(',') is { Length: 4 } wp
+            && int.TryParse(wp[0], out var wx) && int.TryParse(wp[1], out var wy) && int.TryParse(wp[2], out var ww) && int.TryParse(wp[3], out var wh) && ww > 0 && wh > 0)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual; Position = new PixelPoint(wx, wy); Width = ww; Height = wh;
+        }
         try { Icon = new WindowIcon(typeof(Ui).Assembly.GetManifestResourceStream("QLSelfHost.assets.mark.png")!); } catch { /* no icon */ }
         _b = new Backend(_s);
 
@@ -84,7 +90,7 @@ public sealed class MainWindow : Window
         else if (_s.Address.Length == 0) _ = ConnectAsync("http://127.0.0.1:8090", quiet: true);   // a community running on this PC
         _ = RefreshAsync();
         DispatcherTimer.Run(() => { _ = RefreshAsync(); return true; }, TimeSpan.FromSeconds(4));
-        DispatcherTimer.Run(() => { if (Game.Running != _wasRunning) { _wasRunning = !_wasRunning; Render(true); } return true; }, TimeSpan.FromSeconds(1));
+        DispatcherTimer.Run(() => { if (Game.Running != _wasRunning) { _wasRunning = !_wasRunning; Render(true); } _ = RoomTick(); return true; }, TimeSpan.FromSeconds(1));
     }
 
     public void OnHandOff(string msg)
@@ -196,7 +202,7 @@ public sealed class MainWindow : Window
         else if (!File.Exists(_s.GameExe)) page = Gate(GamePage());
         else page = _current switch
         {
-            "matchmaking" => MatchmakingPage(), "rooms" => RoomsPage(), "ranks" => RanksPage(), "history" => HistoryPage(), "friends" => FriendsPage(),
+            "matchmaking" => MatchmakingPage(), "ranks" => RanksPage(), "history" => HistoryPage(), "friends" => FriendsPage(),
             "servers" => ServersPage(), "settings" => SettingsPage(), _ => PlayPage(),
         };
         _top.Child = TopBar();
@@ -431,7 +437,7 @@ public sealed class MainWindow : Window
         var kicker = Ui.H(8, Ui.Dot(servers > 0 ? Ui.Live : Ui.Warn, 7), Ui.Label(servers > 0 ? $"{_s.Community}  ·  {servers} match server{(servers == 1 ? "" : "s")} live" : $"{_s.Community}  ·  no match server running", servers > 0 ? Ui.Live : Ui.Warn));
         var title = Ui.T(Game.Running ? (m is not null ? $"{m.Mode} on {MapName(m.Map)}" : "You're in the game.") : "Step into the loop.", 56, null, FontWeight.Black);
         title.LineHeight = 62; title.MaxWidth = 720; title.HorizontalAlignment = HorizontalAlignment.Left;
-        var sub = Ui.T(banned ? "Your account is banned on this community." : _starting ? "Starting Quantum League..." : Game.Running ? (m is not null ? (m.State == "playing" ? "Match in progress." : "Getting the match ready.") : "Pick a mode in the game's Play menu, or a Custom Match.") : _me?.Room is { Length: > 0 } rm ? $"You're headed to room {rm}: start the game and press Play." : "Every round you play, your past self plays again. Outthink yourself.", 16, Ui.Text2);
+        var sub = Ui.T(banned ? "Your account is banned on this community." : _starting ? "Starting Quantum League..." : Game.Running ? (m is not null ? (m.State == "playing" ? "Match in progress." : "Getting the match ready.") : "Pick a mode in the game's Play menu, or a Custom Match.") : "Every round you play, your past self plays again. Outthink yourself.", 16, Ui.Text2);
         sub.MaxWidth = 560; sub.HorizontalAlignment = HorizontalAlignment.Left;
 
         var playText = Ui.V(0, Ui.T(Game.Running ? "PLAYING" : _starting ? "STARTING" : "PLAY", 26, Ui.AccentInk, FontWeight.Black, false), Ui.T(banned ? "Account banned" : Game.Running ? "Quantum League is open" : "Opens the game", 12, Ui.B("#5a2b05"), FontWeight.SemiBold, false));
@@ -442,8 +448,7 @@ public sealed class MainWindow : Window
         };
         play.Click += (_, _) => StartGame();
         var mm = Ui.Btn("Choose a mode", false, 74); mm.Width = 170; mm.Click += (_, _) => Go("matchmaking");
-        var rooms = Ui.Btn("Custom rooms", false, 74); rooms.Width = 160; rooms.Click += (_, _) => Go("rooms");
-        var hero = Ui.V(16, kicker, title, sub, Ui.Gap(4), Ui.H(12, play, mm, rooms));
+        var hero = Ui.V(16, kicker, title, sub, Ui.Gap(4), Ui.H(12, play, mm));
         hero.Margin = new Thickness(0, 36, 0, 8);
 
         // ---- live: modes as lanes ----
@@ -607,21 +612,84 @@ public sealed class MainWindow : Window
             Ui.T("A match starts as soon as enough players search the same mode. Leaving a running match counts as a loss for your team. A party plays together: see Friends.", 13, Ui.Text3));
     }
 
-    private Control RoomsPage()
+    private string _roomSent = "", _friendsSent = "";
+    private readonly HashSet<string> _invitesShown = new();
+    private static string Take(string file) { if (!File.Exists(file)) return ""; var t = File.ReadAllText(file).Trim(); File.Delete(file); return t; }
+    /// <summary>The game's own friend list and invites: friends who are online go to it (friends.txt, invited.txt), clicks come back (invite.txt, accept.txt).</summary>
+    private void Friends(string dir)
     {
-        var banned = _me?.Banned == true;
-        var code = Ui.Input("Code"); code.MaxLength = 4; code.Width = 140; code.FontSize = 22; code.Height = 50; code.HorizontalContentAlignment = HorizontalAlignment.Center;
-        var join = Ui.Btn("Join room", true, 50); join.IsEnabled = !banned;
-        void Act() => _ = Do(async () => { await _b.PostAsync("room-join", new { code = (code.Text ?? "").Trim() }); await RefreshAsync(); Render(true); Toast(Game.Running ? "Press Play in the game and you're in." : "Start the game and press Play in it."); });
-        join.Click += (_, _) => Act(); code.KeyDown += (_, e) => { if (e.Key == Key.Enter && !banned) Act(); };
-        Control joined = new Border { IsVisible = false };
-        if (_me?.Room is { Length: > 0 } r) { var leave = Ui.Ghost("Leave", Ui.Crit); leave.Click += (_, _) => _ = Post("room-leave"); joined = Ui.Row(Ui.H(8, Ui.Dot(Ui.Good, 7), Ui.T($"Headed to room {r}. Press Play in the game, any mode.", 14, Ui.Good, FontWeight.SemiBold)), leave); }
-        Control mine = Ui.T("In the game, choose Custom Match, set the map and rules, and press Start. Your room's code shows up here to share.", 14, Ui.Text2);
-        if (_me?.MyRoom is { Length: > 0 } my) { var copy = Ui.Btn("Copy code"); copy.Click += async (_, _) => { if (Clipboard is { } cb) await cb.SetTextAsync(my); Toast("Copied"); }; mine = Ui.V(6, Ui.Label("Your room"), Ui.H(16, Ui.T(my, 54, Ui.AccentText, FontWeight.Black, false), copy)); }
-        var start = Ui.Btn(Game.Running ? "The game is open" : "Start the game", false, 40); start.IsEnabled = !Game.Running && !banned; start.Click += (_, _) => StartGame(); start.HorizontalAlignment = HorizontalAlignment.Left;
-        var make = Ui.Card(Ui.V(16, Ui.Section("Host a room"), mine, start), 24);
-        var enter = Ui.Card(Ui.V(16, Ui.Section("Join a room"), Ui.T("Got a code from a friend? Type it, then press Play in the game.", 14, Ui.Text2), Ui.H(10, code, join), joined), 24);
-        return Ui.V(20, PageHead("Custom rooms", "Your map. Your rules.", "Matches in rooms don't change ratings. A party follows its leader into their room automatically."), BanCard(), Problem(), Cols("*,16,*", make, enter));
+        if (Take(Path.Combine(dir, "invite.txt")) is { Length: > 0 } to) _ = Post("party-invite", new { name = to });
+        if (Take(Path.Combine(dir, "kick.txt")) is { Length: > 0 } out1) { if (_me!.Party?.Leader == _me.Name) _ = Post("party-kick", new { name = out1 }); else Toast("Only the party leader can remove players.", true); }
+        if (Take(Path.Combine(dir, "leave.txt")).Length > 0) _ = Do(async () => { await _b.PostAsync("party-leave"); await _b.PostAsync("room-leave"); await RefreshAsync(); });
+        if (Take(Path.Combine(dir, "accept.txt")) is { Length: > 0 } from) _ = Post("party-accept", new { name = from });
+        if (Take(Path.Combine(dir, "decline.txt")) is { Length: > 0 } no) _ = Post("party-decline", new { name = no });   // NO in the game's popup
+        var friends = string.Concat(_me!.Friends.Where(f => f.Online).Select(f => $"{f.Id} {f.Name} {f.Face}\n"));
+        if (friends.Length == 0) friends = "-";
+        if (friends != _friendsSent) { var f = Path.Combine(dir, "friends.txt"); File.WriteAllText(f + ".new", friends); File.Move(f + ".new", f, true); _friendsSent = friends; }
+        foreach (var name in _me.PartyInvites.Where(_invitesShown.Add).ToList()) File.WriteAllText(Path.Combine(dir, "invited.txt"), name);
+        _invitesShown.IntersectWith(_me.PartyInvites);
+    }
+
+    /// <summary>The room's players to the game (room.txt), which shows them in its own party and Team 1 / Team 2; a seat switched there comes back (seat.txt).</summary>
+    private void RoomToGame()
+    {
+        if (!Game.Running) { _roomSent = _friendsSent = ""; _invitesShown.Clear(); return; }
+        var dir = Game.ProfileOf(_s.Name);
+        try
+        {
+            var seat = Path.Combine(dir, "seat.txt");
+            if (File.Exists(seat)) { var text = File.ReadAllText(seat).Trim(); File.Delete(seat); if (int.TryParse(text, out var team) && _me?.Lobby is not null) { _ = Post("room-seat", new { team }); return; } }
+            Friends(dir);
+            var mine = _me!.Lobby?.Seats.FirstOrDefault(x => x.Name == _me.Name);
+            // in no room: the party, the leader's friend across from them
+            var party = mine is null && _me.Party is { Members.Count: > 1 } pt ? string.Concat(pt.Members.Where(x => x.Name != _me.Name).Select((x, i) => $"{x.Id} {x.Name} {(i + 1) % 2} {x.Face}\n")) : "";
+            var guest = _me.Lobby is { Mine: false } || (_me.Party is { Members.Count: > 1 } led && led.Leader != _me.Name);
+            var now = $"guest {(guest ? 1 : 0)}\nfollow {(_me.Lobby is { Mine: false } ? 1 : 0)}\n" + (mine is null ? party : $"me {mine.Team}\n" + string.Concat(_me.Lobby!.Seats.Where(x => x != mine).Select(x => $"{x.Id} {x.Name} {x.Team} {x.Face}\n")));
+            // the host's Custom Match settings, shown the same in this game
+            if (_me.Lobby is { Mine: false, Rules: { Length: > 0 } rules }) now += string.Concat(rules.Split('\n').Select(x => $"rule {x}\n"));
+            if (now == _roomSent) return;
+            var f = Path.Combine(dir, "room.txt");
+            File.WriteAllText(f + ".new", now); File.Move(f + ".new", f, true); _roomSent = now;
+        }
+        catch (Exception ex) { Log.Write("room.txt: " + ex.Message); }
+    }
+
+    private string _roomTold = "";
+    private DateTime _asked;
+    /// <summary>Every second: opening Custom Match in the game makes a room; when the host starts, the others' games press PLAY by themselves.</summary>
+    private async Task RoomTick()
+    {
+        if (_me is null || _picking || _me.Banned) return;
+        if (Game.Running)
+        {
+            var screen = "";
+            try { screen = Take(Path.Combine(Game.ProfileOf(_s.Name), "screen.txt")); } catch (IOException) { }
+            var leads = _me.Party is not { Members.Count: > 1 } pt || pt.Leader == _me.Name;
+            if (screen == "custom" && leads && _me.Lobby is null && _me.Match is null) { try { await _b.PostAsync("room-open"); await RefreshAsync(); } catch (Told ex) { Log.Write("room: " + ex.Message); } }
+            else if (screen == "menu" && _me?.Lobby is { Mine: true, Started: false }) await Post("room-leave");
+            // the host's game wrote its Custom Match settings: the others' games show them too
+            if (_me?.Lobby is { Mine: true } own)
+            {
+                var rules = "";
+                try { rules = Take(Path.Combine(Game.ProfileOf(_s.Name), "rules.txt")); } catch (IOException) { }
+                if (rules.Length > 0 && rules != own.Rules) { try { await _b.PostAsync("room-rules", new { rules }); await RefreshAsync(); } catch (Told ex) { Log.Write("rules: " + ex.Message); } }
+            }
+            // the party's leader searches: so does this game (the leader's mode counts); they stop: it stops
+            if (_me is { Lobby: null, Match: null, Party: { Members.Count: > 1 } p } && p.Leader != _me.Name)
+            {
+                bool Searching(string n) => p.Members.Any(x => x.Name == n && x.Searching);
+                var file = Searching(p.Leader) && !Searching(_me.Name) ? "play.txt" : !Searching(p.Leader) && Searching(_me.Name) ? "stop.txt" : "";
+                if (file.Length > 0 && DateTime.UtcNow - _asked > TimeSpan.FromSeconds(8)) { _asked = DateTime.UtcNow; File.WriteAllText(Path.Combine(Game.ProfileOf(_s.Name), file), "go"); }
+            }
+        }
+        RoomToGame();
+        if (_me?.Lobby is not { } r) { _roomTold = ""; if (_me?.Party is { Members.Count: > 1 }) await RefreshAsync(); return; }
+        if (r.Started && !r.Mine && r.State is "ready" or "playing" && _me.Room == r.Code)
+        {
+            if (Game.Running) { if (DateTime.UtcNow - _asked > TimeSpan.FromSeconds(8)) { _asked = DateTime.UtcNow; try { File.WriteAllText(Path.Combine(Game.ProfileOf(_s.Name), "play.txt"), "play"); } catch (Exception ex) { Log.Write("play.txt: " + ex.Message); } } }
+            else if (_roomTold != r.Code) { _roomTold = r.Code; Toast($"{r.Owner} started the match: press PLAY."); }
+        }
+        await RefreshAsync();   // who sits where changes quickly
     }
 
     private async void LoadRanks(string kind)

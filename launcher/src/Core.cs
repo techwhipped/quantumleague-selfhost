@@ -93,9 +93,11 @@ public sealed record Match(string Id, string Mode, string Map, string State, str
 public sealed record Past(string Name, int Team, bool Won, int Before, int After, double Damage);
 public sealed record Played(string Id, long At, string Mode, string Map, string Reason, List<Past> Players);
 public sealed record Rank(string UserName, int Position, int Elo, int Wins, int Losses);
-public sealed record PartyMember(string Name, bool Searching);
+public sealed record PartyMember(string Id, string? Face, string Name, bool Searching);
 public sealed record Party(string Leader, List<PartyMember> Members, List<string> Invited);
-public sealed record Friend(string Name, bool Online, bool Playing, int Level);
+public sealed record LobbySeat(string Id, string Face, string Name, int Team, bool Host, bool Joined);
+public sealed record Lobby(string Code, string Owner, bool Mine, bool Started, string State, int PerTeam, List<LobbySeat> Seats, string? Rules = null);
+public sealed record Friend(string Id, string Face, string Name, bool Online, bool Playing, int Level);
 public sealed class Me
 {
     public bool Banned { get; set; } public string BanReason { get; set; } = ""; public long BannedAt { get; set; }
@@ -105,7 +107,7 @@ public sealed class Me
     public string Community { get; set; } = ""; public string News { get; set; } = ""; public string Name { get; set; } = "";
     public int Level { get; set; } public long Xp { get; set; } public long Coins { get; set; }
     public Dictionary<string, int> Stats { get; set; } = new();
-    public string Room { get; set; } = ""; public string MyRoom { get; set; } = ""; public Match? Match { get; set; }
+    public string Room { get; set; } = ""; public Lobby? Lobby { get; set; } public Match? Match { get; set; }
     public List<string> Online { get; set; } = new(); public List<Box> Servers { get; set; } = new(); public List<Queue> Queues { get; set; } = new(); public List<Played> History { get; set; } = new();
     public int Stat(string k) => Stats.TryGetValue(k, out var v) ? v : 0;
 }
@@ -184,7 +186,8 @@ public static class Game
             if (OperatingSystem.IsLinux()) libs.AddRange(Linux.SteamFolders());
             else if ((Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string)?.Replace('/', '\\') is { } steam) libs.Add(steam);
             foreach (var vdf in libs.Select(l => Path.Combine(l, "steamapps", "libraryfolders.vdf")).Where(File.Exists).ToList()) libs.AddRange(Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\"").Select(m => m.Groups[1].Value.Replace(@"\\", @"\")));
-            return libs.Select(l => Path.Combine(l, "steamapps", "common", "TimeWatch", "TimeWatch", "Binaries", "Win64", Exe)).FirstOrDefault(File.Exists) ?? "";
+            var near = new[] { Path.Combine(AppContext.BaseDirectory, ".."), Path.Combine(AppContext.BaseDirectory, "..", ".."), Path.GetPathRoot(Environment.SystemDirectory) + "Games" };   // a copy from the USB stick: unpacked beside the launcher, or in C:\Games
+            return libs.Select(l => Path.Combine(l, "steamapps", "common")).Concat(near).Select(l => Path.GetFullPath(Path.Combine(l, "TimeWatch", "TimeWatch", "Binaries", "Win64", Exe))).FirstOrDefault(File.Exists) ?? "";
         }
         catch { return ""; }
     }
@@ -215,6 +218,7 @@ public static class Game
         catch { return ("", ""); }
     }
 
+    public static int Pid => _pid;
     public static bool Running { get { if (OperatingSystem.IsLinux()) return Linux.Running; if (_pid == 0) return false; try { using var p = Process.GetProcessById(_pid); return !p.HasExited && p.ProcessName.StartsWith("TimeWatch", StringComparison.OrdinalIgnoreCase); } catch { return false; } } }
 
     public static async Task StartAsync(Settings s, string session, int queue = 0)

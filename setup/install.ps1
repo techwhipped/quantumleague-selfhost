@@ -52,7 +52,8 @@ if (-not $Game) {
         $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
         if (Test-Path $vdf) { $libs += [regex]::Matches((Get-Content $vdf -Raw), '"path"\s+"([^"]+)"') | ForEach-Object { $_.Groups[1].Value -replace '\\\\', '\' } }
     }
-    $Game = $libs | ForEach-Object { Join-Path $_ "steamapps\common\$exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    # (a Steam library can be on a drive that is gone: [IO.Path]::Combine, which does not look at drives, unlike Join-Path)
+    $Game = @($libs | ForEach-Object { [IO.Path]::Combine($_, 'steamapps\common', $exe) }) + "$(Split-Path $root)\$exe" + "$env:SystemDrive\Games\$exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $Game -and -not $Quiet) { $p = (Read-Host 'Quantum League was not found. Where is its TimeWatch folder?').Trim('" '); $Game = Join-Path (Split-Path $p) $exe }
 }
 if (-not $Game -or -not (Test-Path $Game)) { Stop-Here 'Quantum League was not found. Install it in Steam first, then run this again.' }

@@ -93,7 +93,8 @@ constexpr uintptr_t kGetAvatarSlots[] = { 0x142BDAE58, 0x142BDB280 };
 constexpr uintptr_t kGetAvatarFunc = 0x14046EFB0, kStaticLoadObject = 0x140BDF2F0, kTexture2DClass = 0x141FF2C00;
 struct Callback { void(__fastcall* Call)(void* functor, void** texture); void* Pad; uint8_t* Heap; void* Pad2; uint8_t Inline[32]; };
 
-void* Portrait() {
+const char* FaceOf(void* user);   // a friend's or roommate's athlete; null: not one of them (the player)
+void* Portrait(void* user) {
     wchar_t f[32] = L"", face[32] = L"bjarne", dir[MAX_PATH] = L"", file[MAX_PATH];
     ReadArg(L"-QLFace=", f, 32); ReadArg(L"-QLLog=", dir, MAX_PATH);
     swprintf_s(file, L"%ls\\Saved\\Config\\WindowsNoEditor\\Game.ini", dir);
@@ -102,6 +103,7 @@ void* Portrait() {
         while (fgets(line, sizeof(line), ini)) if (sscanf_s(line, "ActiveCharacterSKU=timewatch.items.char.%31[a-z0-9_]", sku, 32) == 1) swprintf_s(f, L"%hs", sku);
         fclose(ini);
     }
+    if (const char* theirs = FaceOf(user)) swprintf_s(f, L"%hs", theirs);
     if (_wcsicmp(f, L"hel") == 0) wcscpy_s(f, L"levka");   // the game has no picture of Hel (or Axel): it uses Levka's (and Bjarne's) too
     for (const wchar_t* k : { L"bjarne", L"jackie", L"justin", L"levka", L"toure", L"violet" }) if (_wcsicmp(f, k) == 0) wcscpy_s(face, k);
     wchar_t path[128]; swprintf_s(path, L"/Game/HUD/Assets/Textures/Portraits/%ls.%ls", face, face);
@@ -114,7 +116,7 @@ void* Portrait() {
 }
 
 void** __fastcall HookedGetAvatar(void* self, void** out, void* user, Callback* cb) {
-    void* texture = cb && cb->Call ? Portrait() : nullptr;
+    void* texture = cb && cb->Call ? Portrait(user) : nullptr;
     if (!texture) return reinterpret_cast<void**(__fastcall*)(void*, void**, void*, Callback*)>(kGetAvatarFunc + g_slide)(self, out, user, cb);
     uint8_t* at = cb->Heap ? cb->Heap : cb->Inline;
     auto vt = *reinterpret_cast<uintptr_t**>(at);
@@ -124,10 +126,89 @@ void** __fastcall HookedGetAvatar(void* self, void** out, void* user, Callback* 
     return out;
 }
 
+// ---- the party, and the players of a custom room as members of it ----
+void* MakeJumpStubNear(uintptr_t moduleBase, void* target);
+// The menu's party and the Custom Match lobby's Team 1 / Team 2 slots are drawn from the online service's PartyMembers (service+0xE8: an array of
+// { UTWPartyMember*, flag }), set by its UpdatePartyData. Without Steam only the player is in it. The launcher writes who else is in their room to
+// <QLLog>/room.txt ("me <team>", then "<account id> <name> <team>" lines), and they are added to every update as members of our own making.
+// UTWPartyMember: +0x28 FString id (hex), +0x38 FString name, +0x50 FString account id, +0x60 int team (999: spectator), +0x64 int slot in that team.
+struct PartyEntry { uint8_t* member; uint64_t flag; };
+struct PartyArray { PartyEntry* Data; int32_t Num, Max; };
+struct Roommate { char hex[48], id[48], name[32]; int team; };
+Roommate g_room[4]; int g_roomSize = 0, g_mySeat = -1, g_lastSeat = -1;
+void SetFString(FString* out, const char* text);
+bool Readable(const void* p, size_t n);
+bool SameText(const FString* a, const char* b);
+constexpr uintptr_t kPartyMemberClass = 0x1408CA210, kNewObject = 0x1402CE8E0, kGrow16 = 0x1402DCF50;
+
+// Not one the game made: ours start with "514C" and are 36 long.
+bool IsOurs(uint8_t* m) { auto* h = reinterpret_cast<FString*>(m + 0x28); return h->Data && h->Num == 37 && wcsncmp(h->Data, L"514C", 4) == 0; }
+void AddMember(PartyArray* list, uint8_t* m) {
+    const int32_t at = list->Num++;
+    if (list->Num > list->Max) reinterpret_cast<void(__fastcall*)(PartyArray*, int32_t)>(kGrow16 + g_slide)(list, at);
+    list->Data[at] = { m, 0 };
+}
+void FillParty(uint8_t* service, PartyArray* list) {
+    if (!list || !list->Data || list->Num < 1 || list->Num > 16) return;
+    int32_t kept = 0;   // the game also hands back the list it has (SWITCH TEAMS), with ours in it: they are added again below
+    for (int32_t i = 0; i < list->Num; ++i) if (list->Data[i].member && !IsOurs(list->Data[i].member)) list->Data[kept++] = list->Data[i];
+    list->Num = kept;
+    if (!kept) return;
+    uint8_t* me = list->Data[0].member;
+    if (!me) return;
+    if (list->Num == 1) {   // alone: that is us. It showed "720066006F00..." (the online id as hex, far longer than any name) instead of the name
+        auto* name = reinterpret_cast<FString*>(me + 0x38);
+        const int32_t n = static_cast<int32_t>(wcslen(g_user)) + 1;
+        if (name->Data && name->Num >= n && n > 1 && wcscmp(name->Data, g_user) != 0) { memcpy(const_cast<wchar_t*>(name->Data), g_user, n * sizeof(wchar_t)); name->Num = n; }
+        auto& team = *reinterpret_cast<int32_t*>(me + 0x60);
+        if (g_mySeat >= 0) { team = g_lastSeat = g_mySeat == 2 ? 999 : g_mySeat; g_mySeat = -1; }   // picked in the launcher
+        else if (team != g_lastSeat) {   // picked in the game (SWITCH TEAMS): the launcher passes it on
+            if (g_lastSeat >= 0 && (team == 0 || team == 1 || team == 999)) {
+                wchar_t dir[MAX_PATH] = L"", file[MAX_PATH]; ReadArg(L"-QLLog=", dir, MAX_PATH); swprintf_s(file, L"%ls\\seat.txt", dir);
+                FILE* f = nullptr; if (dir[0] && !_wfopen_s(&f, file, L"w") && f) { fprintf(f, "%d", team == 999 ? 2 : team); fclose(f); }
+            }
+            g_lastSeat = team;
+            if (g_roomSize == 1 && g_room[0].team == team) g_room[0].team = 1 - team;   // two players change places (the backend does the same)
+        }
+    }
+    const int cap[3] = { 2, 2, 3 }; int used[3] = {};   // the lobby's slots. It uses team and slot without checking them: never out of range
+    for (int32_t i = 0; i < list->Num; ++i) {
+        uint8_t* m = list->Data[i].member;
+        if (!m) continue;
+        auto& team = *reinterpret_cast<int32_t*>(m + 0x60);
+        int k = team == 999 ? 2 : team == 1 ? 1 : 0;
+        if (used[k] >= cap[k]) k = k == 0 ? 1 : 0;
+        team = k == 2 ? 999 : k;
+        *reinterpret_cast<int32_t*>(m + 0x64) = used[k]++;
+    }
+    auto* now = reinterpret_cast<PartyArray*>(service + 0xE8);
+    if (!*reinterpret_cast<void**>(service + 0xD8)) return;   // its party is still being made: more than one member now crashes the menu (VA 0x14085B0C8)
+    for (int r = 0; r < g_roomSize; ++r) {
+        int k = g_room[r].team == 2 ? 2 : g_room[r].team == 1 ? 1 : 0;
+        if (used[k] >= cap[k]) k = k == 0 ? 1 : 0;
+        if (used[k] >= cap[k]) continue;
+        uint8_t* m = nullptr;
+        for (int32_t i = 0; i < now->Num && !m; ++i) if (now->Data[i].member && SameText(reinterpret_cast<FString*>(now->Data[i].member + 0x28), g_room[r].hex)) m = now->Data[i].member;
+        if (!m) {
+            void* cls = reinterpret_cast<void*(__fastcall*)()>(kPartyMemberClass + g_slide)();
+            m = reinterpret_cast<uint8_t*(__fastcall*)(void*, void*, uint64_t, uint32_t, void*, bool, void*)>(kNewObject + g_slide)(service, cls, 0, 0, nullptr, false, nullptr);
+            if (!m) continue;
+            SetFString(reinterpret_cast<FString*>(m + 0x28), g_room[r].hex);
+            SetFString(reinterpret_cast<FString*>(m + 0x50), g_room[r].id);
+        }
+        SetFString(reinterpret_cast<FString*>(m + 0x38), g_room[r].name);
+        m[0x69] = m[0x6A] = 1;   // bPlayerUnlockedCasual, bPlayerUnlockedRanked: without them Ranked was "not unlocked by a party member"
+        *reinterpret_cast<int32_t*>(m + 0x60) = k == 2 ? 999 : k;
+        *reinterpret_cast<int32_t*>(m + 0x64) = used[k]++;
+        AddMember(list, m);
+    }
+}
+
 // Leaving the party while the local player is already gone (the game closing) crashed in "update party data" (vtable +0x358): it reads that player.
 constexpr uintptr_t kPartyDataSlots[] = { 0x142BDAF08, 0x142BDB330 }, kPartyDataFunc = 0x1404732E0, kLocalPlayer = 0x14046F600;
 void __fastcall HookedPartyData(void* self, void* members) {
     if (!reinterpret_cast<void*(__fastcall*)(void*)>(kLocalPlayer + g_slide)(self)) { Log("party data with no local player: skipped"); return; }
+    FillParty(static_cast<uint8_t*>(self), static_cast<PartyArray*>(members));
     reinterpret_cast<void(__fastcall*)(void*, void*)>(kPartyDataFunc + g_slide)(self, members);
 }
 
@@ -203,8 +284,352 @@ void CALLBACK AutoPlay(HWND, UINT, UINT_PTR id, DWORD) {
     reinterpret_cast<void(__fastcall*)(void*, uint8_t)>(kHudStartQueue + g_slide)(hud, static_cast<uint8_t>(_wtoi(q)));   // ETWMatchQueueType: 0 = none, 1 = CasualSingles
 }
 
+// <QLLog>/play.txt: the launcher says the custom room this player has a seat in has started. Press PLAY (the backend sends them to the room), but only
+// in the menu: the world must still be the one that menu belongs to.
+void* g_menuWorld = nullptr;
+void* World() { return g_gameInstance ? reinterpret_cast<void*(__fastcall*)(void*)>((*reinterpret_cast<uintptr_t**>(g_gameInstance))[0x150 / 8])(g_gameInstance) : nullptr; }
+// ---- the game's own friend list (the + in the menu) and its invite popup, with the launcher's friends ----
+// <QLLog>/friends.txt: "<account id> <name>" for every friend who is online. The service keeps its friends at +0x160 (an array of shared pointers to
+// FOnlineFriend) and tells the menu about a new list through the delegate at +0x40. Ours are FOnlineFriend and FUniqueNetId look-alikes, as far as the
+// menu uses them. Clicking one is InviteFriend (vtable +0x2d8): it goes to <QLLog>/invite.txt. An invite for this player comes as <QLLog>/invited.txt
+// (who from): the menu's own Yes / No popup (VA 0x140801220); Yes is AcceptInvite (vtable +0x2e0): <QLLog>/accept.txt.
+struct RefCount { void** vt; int32_t shared, weak; };
+struct FakeId { void** vt; FakeId* weakThis; RefCount* weakCount; RefCount count; char text[48]; uint8_t bytes[16]; };
+struct FakeFriend { void** vt; RefCount count; FakeId id; char name[32], face[16]; uint8_t presence[256]; };
+void Nothing(void*) {}
+void* Null(void*) { return nullptr; }
+bool __fastcall IdIs(FakeId* a, FakeId* b) {
+    if (a == b) return true;
+    if (!b || reinterpret_cast<int(__fastcall*)(void*)>(b->vt[3])(b) != 16) return false;
+    return memcmp(a->bytes, reinterpret_cast<const void*(__fastcall*)(void*)>(b->vt[2])(b), 16) == 0;
+}
+const uint8_t* __fastcall IdBytes(FakeId* a) { return a->bytes; }
+int __fastcall IdSize(FakeId*) { return 16; }
+bool __fastcall IdValid(FakeId*) { return true; }
+FString* __fastcall IdText(FakeId* a, FString* out) { *out = {}; SetFString(out, a->text); return out; }
+void** __fastcall FriendId(FakeFriend* f, void** out) { out[0] = &f->id; out[1] = &f->id.count; ++f->id.count.shared; return out; }
+FString* __fastcall FriendName(FakeFriend* f, FString* out) { *out = {}; SetFString(out, f->name); return out; }
+bool __fastcall FriendAttribute(FakeFriend*) { return false; }
+void* __fastcall FriendPresence(FakeFriend* f) { return f->presence; }
+void* g_refVt[2] = { reinterpret_cast<void*>(&Nothing), reinterpret_cast<void*>(&Nothing) };
+void* g_idVt[8] = { reinterpret_cast<void*>(&IdIs), reinterpret_cast<void*>(&Nothing), reinterpret_cast<void*>(&IdBytes), reinterpret_cast<void*>(&IdSize), reinterpret_cast<void*>(&IdValid), reinterpret_cast<void*>(&IdText), reinterpret_cast<void*>(&IdText), reinterpret_cast<void*>(&Null) };
+void* g_friendVt[10] = { reinterpret_cast<void*>(&Nothing), reinterpret_cast<void*>(&FriendId), reinterpret_cast<void*>(&FriendName), reinterpret_cast<void*>(&FriendName), reinterpret_cast<void*>(&FriendAttribute), reinterpret_cast<void*>(&Null),
+    reinterpret_cast<void*>(&Null), reinterpret_cast<void*>(&FriendPresence), reinterpret_cast<void*>(&Null), reinterpret_cast<void*>(&Null) };
+FakeFriend g_friends[64]; int g_friendCount = 0;   // never freed or moved: the game may keep pointers to them
+char g_inviter[32] = "";
+
+bool ProfileFile(const wchar_t* name, wchar_t* out) { wchar_t dir[MAX_PATH] = L""; ReadArg(L"-QLLog=", dir, MAX_PATH); if (dir[0]) swprintf_s(out, MAX_PATH, L"%ls\\%ls", dir, name); return dir[0] != 0; }
+bool ReadText(const wchar_t* name, char* text, size_t cap, bool take) {
+    wchar_t file[MAX_PATH]; FILE* f = nullptr; text[0] = 0;
+    if (!ProfileFile(name, file) || _wfopen_s(&f, file, L"rb") || !f) return false;
+    text[fread(text, 1, cap - 1, f)] = 0; fclose(f);
+    if (take) DeleteFileW(file);
+    return true;
+}
+void WriteText(const wchar_t* name, const char* text) { wchar_t file[MAX_PATH]; FILE* f = nullptr; if (ProfileFile(name, file) && !_wfopen_s(&f, file, L"wb") && f) { fputs(text, f); fclose(f); } }
+
+FakeFriend* Person(const char* id, const char* name, const char* face) {
+    FakeFriend* f = nullptr;
+    for (int i = 0; i < g_friendCount; ++i) if (strcmp(g_friends[i].id.text, id) == 0) f = &g_friends[i];
+    if (!f) {
+        if (g_friendCount >= 64) return nullptr;
+        f = &g_friends[g_friendCount++];
+        f->vt = g_friendVt; f->count = { g_refVt, 1 << 20, 1 << 20 };
+        f->id.vt = g_idVt; f->id.count = { g_refVt, 1 << 20, 1 << 20 }; f->id.weakThis = &f->id; f->id.weakCount = &f->id.count;
+        strcpy_s(f->id.text, id);
+        char hex[40]; int n = 0; for (const char* p = id; *p && n < 32; ++p) if (*p != '-') hex[n++] = *p; hex[n] = 0;
+        for (int i = 0; i < 16; ++i) { unsigned v = 0; sscanf_s(hex + i * 2, "%2x", &v); f->id.bytes[i] = static_cast<uint8_t>(v); }
+        *reinterpret_cast<uint32_t*>(f->presence + 0x10) = 0x0F;   // online, playing, playing this game
+    }
+    strcpy_s(f->name, name); if (face[0]) strcpy_s(f->face, face);
+    return f;
+}
+// The id a party member's hex text stands for (vtable +0x2c0; without Steam the game answers "none", so it never knew which member is the player and
+// showed them in their own party). Ours: that person. Anything else is the player.
+void** __fastcall HookedIdFromHex(void* service, void** out, FString* hex) {
+    out[0] = out[1] = nullptr;
+    FakeFriend* f = nullptr;
+    if (hex->Data && hex->Num == 37 && wcsncmp(hex->Data, L"514C", 4) == 0)
+        for (int i = 0; i < g_friendCount && !f; ++i) { char h[40]; int n = 0; for (const char* p = g_friends[i].id.text; *p; ++p) if (*p != '-') h[n++] = static_cast<char>(toupper(*p)); h[n] = 0; bool same = true; for (int k = 0; k < 32 && same; ++k) same = hex->Data[4 + k] == static_cast<wchar_t>(h[k]); if (same) f = &g_friends[i]; }
+    if (f) FriendId(f, out);
+    else reinterpret_cast<void**(__fastcall*)(void*, void**)>((*reinterpret_cast<uintptr_t**>(service))[0x278 / 8])(service, out);
+    if (hex->Data) reinterpret_cast<void(__fastcall*)(const void*)>(0x14094E660 + g_slide)(hex->Data);   // (given to us)
+    return out;
+}
+
+const char* FaceOf(void* user) { for (int i = 0; i < g_friendCount; ++i) if (&g_friends[i].id == user) return g_friends[i].face; return nullptr; }
+
+void FriendsChanged(uint8_t* service) {
+    static char last[4096] = "-", text[4096];
+    ReadText(L"friends.txt", text, sizeof(text), false);
+    if (strcmp(text, last) == 0) return;
+    strcpy_s(last, text);
+    auto* list = reinterpret_cast<PartyArray*>(service + 0x160);
+    if (list->Num < 0 || list->Num > 64) return;
+    for (int32_t i = 0; i < list->Num; ++i) {   // only ours are ever in it
+        auto* f = reinterpret_cast<FakeFriend*>(list->Data[i].member);
+        if (f < g_friends || f >= g_friends + 64) { Log("friends: the game has its own - left alone"); return; }
+        --f->count.shared;
+    }
+    list->Num = 0;
+    char* next = nullptr;
+    for (char* line = strtok_s(text, "\r\n", &next); line; line = strtok_s(nullptr, "\r\n", &next)) {
+        char id[48], name[32], face[16] = "";
+        if (sscanf_s(line, "%47s %31s %15s", id, 48, name, 32, face, 16) < 2 || strlen(id) != 36) continue;
+        FakeFriend* f = Person(id, name, face);
+        if (!f) break;
+        ++f->count.shared;
+        AddMember(list, reinterpret_cast<uint8_t*>(f));
+        list->Data[list->Num - 1].flag = reinterpret_cast<uint64_t>(&f->count);
+    }
+    Log("friends: %d online", list->Num);
+    reinterpret_cast<void(__fastcall*)(void*)>(0x1402D0FD0 + g_slide)(service + 0x40);
+}
+void __fastcall HookedInviteFriend(void*, FakeId* id) {
+    for (int i = 0; i < g_friendCount; ++i) if (&g_friends[i].id == id) { Log("invite: %hs", g_friends[i].name); WriteText(L"invite.txt", g_friends[i].name); }
+}
+// NO in the invite popup (VA 0x140801220) runs nothing of ours: it only closes it. The popup is a layer on the menu's stack (manager VA 0x14030BED0,
+// TArray at +0x328): the top layer just after the invite came is the popup; once the top is something else and YES never came, it was NO
+// (<QLLog>/decline.txt, so the launcher declines it too - or the leader's next invite would not show for five minutes).
+ULONGLONG g_inviteShownAt = 0;
+bool PopupOpen() {   // a popup widget in the menu's top layer, found the way the game looks for one before showing another (VA 0x14030E4E0)
+    auto* m = g_partyHud ? reinterpret_cast<uint8_t*(__fastcall*)(void*)>(0x14030BED0 + g_slide)(g_partyHud) : nullptr;
+    if (!m || !Readable(m + 0x328, 0x10)) return false;
+    auto** layers = *reinterpret_cast<void***>(m + 0x328); const int n = *reinterpret_cast<int32_t*>(m + 0x330);
+    if (n < 1 || n > 64 || !layers || !Readable(layers + n - 1, 8) || !layers[n - 1]) return false;
+    void* cls = reinterpret_cast<void*(__fastcall*)()>(0x14030F5A0 + g_slide)();
+    FString none{};
+    return reinterpret_cast<void*(__fastcall*)(void*, void*, void*, FString*)>(0x14030BFA0 + g_slide)(layers[n - 1], cls, nullptr, &none) != nullptr;
+}
+void InviteDeclined() {   // on the menu's timer
+    static bool seen = false; static ULONGLONG gone = 0;
+    if (!g_inviter[0] || !g_inviteShownAt) { seen = false; gone = 0; return; }
+    const bool open = PopupOpen();
+    if (open) { if (!seen) Log("invite popup open"); seen = true; gone = 0; return; }
+    if (!seen) { if (GetTickCount64() - g_inviteShownAt > 5000) { Log("invite popup: not found - left alone"); g_inviteShownAt = 0; } return; }
+    if (!gone) { gone = GetTickCount64(); return; }
+    if (GetTickCount64() - gone < 1500) return;   // YES clears g_inviter: give it a moment
+    Log("invite of %hs declined", g_inviter); WriteText(L"decline.txt", g_inviter); g_inviter[0] = 0;
+    g_inviteShownAt = 0; seen = false; gone = 0;
+}
+void __fastcall HookedAcceptInvite(void*, void*) { if (g_inviter[0]) { Log("invite of %hs accepted", g_inviter); WriteText(L"accept.txt", g_inviter); g_inviter[0] = 0; } }
+void InviteCame() {
+    char from[32];
+    if (!ReadText(L"invited.txt", from, sizeof(from), true) || !from[0]) return;
+    from[strcspn(from, "\r\n ")] = 0;
+    strcpy_s(g_inviter, from);
+    static wchar_t name[32]; size_t n = 0; mbstowcs_s(&n, name, from, 31);
+    FString who{ name, static_cast<int32_t>(wcslen(name)) + 1, static_cast<int32_t>(wcslen(name)) + 1 };
+    uint8_t result[0x100] = {};   // an empty search result, as the game makes one (VA 0x140899315): the callee destroys it
+    *reinterpret_cast<uintptr_t*>(result) = 0x142BAA3D0 + g_slide; *reinterpret_cast<uintptr_t*>(result + 0x28) = 0x142BAA3C8 + g_slide;
+    *reinterpret_cast<int32_t*>(result + 0x78) = -1; *reinterpret_cast<int32_t*>(result + 0xB0) = 0x270F;
+    Log("invite from %hs", from);
+    reinterpret_cast<void(__fastcall*)(void*, FString*, void*)>(0x140801220 + g_slide)(g_partyHud, &who, result);
+    g_inviteShownAt = GetTickCount64();
+}
+// LEAVE PARTY (vtable +0x2c8). The party is the launcher's; the game's own session (always just us) stays: leaving that for real loses it for good
+// without Steam (no party data after it, 2026-12-08). The others go from the list on the menu's next timer and not right here: the Custom Match lobby
+// closes itself when the party is gone, and the caller then closes "it" again, which would be the menu (a blank screen).
+bool g_leaveSoon = false;
+ULONGLONG g_quietUntil = 0;   // the launcher needs a moment to leave: what room.txt says until then is from before
+void __fastcall HookedLeaveParty(void* service) {
+    if (!g_roomSize) { reinterpret_cast<void(__fastcall*)(void*)>(0x140470F00 + g_slide)(service); return; }
+    Log("leave party");
+    WriteText(L"leave.txt", "leave");
+    g_leaveSoon = true; g_quietUntil = GetTickCount64() + 4000;
+}
+// "Is the player the party's leader?" (vtable +0x268): not in someone else's party. START MATCH and PLAY are then greyed out.
+bool g_guest = false, g_playing = false;
+bool __fastcall HookedIsLeader(void* service) {
+    if (g_guest && !g_playing && g_roomSize) return false;
+    return reinterpret_cast<bool(__fastcall*)(void*)>(0x140470A90 + g_slide)(service);
+}
+// The X on someone in the party (UPartyMemberItemWidget::OnLeaveClicked; whose it is: the id at +0x2A8): the launcher removes them.
+constexpr uintptr_t kLeaveClicked = 0x140776EF0, kLeaveClickedJump = 0x1408994D5;
+void __fastcall HookedLeaveClicked(uint8_t* widget) {
+    auto* id = *reinterpret_cast<FakeId**>(widget + 0x2A8);
+    for (int i = 0; i < g_friendCount; ++i) if (&g_friends[i].id == id) { Log("remove from party: %hs", g_friends[i].name); WriteText(L"kick.txt", g_friends[i].name); return; }
+    reinterpret_cast<void(__fastcall*)(void*)>(kLeaveClicked + g_slide)(widget);
+}
+void HookSlot(uintptr_t va, uintptr_t expect, void* to, const char* what) {
+    auto* slot = reinterpret_cast<uintptr_t*>(va + g_slide);
+    if (*slot != expect + g_slide) { Log("%hs: slot %p unexpected - not hooking", what, (void*)va); return; }
+    DWORD old; VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old); *slot = reinterpret_cast<uintptr_t>(to); VirtualProtect(slot, sizeof(*slot), old, &old);
+}
+void HookFriends() {
+    for (uintptr_t vt : { 0x142BDABB0, 0x142BDAFD8 }) {
+        HookSlot(vt + 0x2D8, 0x140470930, reinterpret_cast<void*>(&HookedInviteFriend), "invite friend");
+        HookSlot(vt + 0x268, 0x140470A90, reinterpret_cast<void*>(&HookedIsLeader), "is leader");
+        HookSlot(vt + 0x2C8, 0x140470F00, reinterpret_cast<void*>(&HookedLeaveParty), "leave party");
+        HookSlot(vt + 0x2E0, 0x14046D630, reinterpret_cast<void*>(&HookedAcceptInvite), "accept invite");
+    }
+    HookSlot(0x142BDABB0 + 0x2C0, 0x14046B8F0, reinterpret_cast<void*>(&HookedIdFromHex), "id from hex");
+    auto* jump = reinterpret_cast<uint8_t*>(kLeaveClickedJump + g_slide);
+    void* stub = MakeJumpStubNear(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), reinterpret_cast<void*>(&HookedLeaveClicked));
+    if (stub && jump[0] == 0xE9 && reinterpret_cast<uintptr_t>(jump) + 5 + *reinterpret_cast<int32_t*>(jump + 1) == kLeaveClicked + g_slide) {
+        DWORD old; VirtualProtect(jump, 5, PAGE_EXECUTE_READWRITE, &old);
+        *reinterpret_cast<int32_t*>(jump + 1) = static_cast<int32_t>(reinterpret_cast<int64_t>(stub) - (reinterpret_cast<int64_t>(jump) + 5));
+        VirtualProtect(jump, 5, old, &old); FlushInstructionCache(GetCurrentProcess(), jump, 5);
+    } else Log("party X: not hooking");
+    HookSlot(0x142BDAFD8 + 0x2C0, 0x1404697D0, reinterpret_cast<void*>(&HookedIdFromHex), "id from hex");   // the Steam one, which this is
+}
+
+// Custom Match opened or left (AMainMenuHUD's current HUD state is, or is no longer, UHUDStateCustomMatchLobby): <QLLog>/screen.txt for the launcher.
+uint8_t* CustomLobbyState() {   // the menu's current HUD state, when it is UHUDStateCustomMatchLobby
+    void* states = reinterpret_cast<void*(__fastcall*)(void*)>(0x14030BE60 + g_slide)(g_partyHud);
+    auto* state = states ? reinterpret_cast<uint8_t*(__fastcall*)(void*)>(0x14030BE40 + g_slide)(states) : nullptr;
+    if (!state) return nullptr;
+    auto* cls = reinterpret_cast<uint8_t*(__fastcall*)()>(0x1408902A0 + g_slide)();   // IsA
+    auto* mine = *reinterpret_cast<uint8_t**>(state + 0x10);
+    const int depth = *reinterpret_cast<int32_t*>(cls + 0x38);
+    return depth <= *reinterpret_cast<int32_t*>(mine + 0x38) && (*reinterpret_cast<uint8_t***>(mine + 0x30))[depth] == cls + 0x30 ? state : nullptr;
+}
+void ScreenChanged() {
+    static int last = -1;
+    const int custom = CustomLobbyState() ? 1 : 0;
+    if (custom == last) return;
+    last = custom;
+    WriteText(L"screen.txt", custom ? "custom" : "menu");
+}
+// The Custom Match settings (UWidgetContainerLobbyMatchSettings, from the lobby state: VA 0x140796180). The original game sent the host's to the
+// others through its beacons (ATWOnlineBeaconClient::Client_ReplicateLobbySetting, VA 0x1407A86E0), which this has none of: the host's game writes
+// them to <QLLog>/rules.txt ("<field> <value>" lines), the launcher passes them on, and the others' room.txt brings them as "rule <field> <value>".
+// Fields 0-9 (ELobbyReplicableField): option rows at these offsets (selected index +0x258, options +0x230 of 0x28 bytes, key FString +0x18),
+// and 8, the loop length slider (+0x268, read with USlider::GetValue). The setter (VA 0x14084EE70) takes the field and the value as text, and frees it.
+constexpr int kRuleRow[10] = { 0x260, 0x270, 0x278, 0x280, 0x288, 0x298, 0x2A0, 0x2A8, 0, 0x290 };
+char g_rule[10][64]; bool g_ruleSet[10];
+bool RuleNow(uint8_t* s, int field, char* out, size_t cap) {
+    out[0] = 0;
+    // 8, the loop length slider (+0x268), is a Blueprint widget around the engine's slider: its value is not read here yet
+    // (USlider::GetValue VA 0x1416EA520 on +0x268 gives 0). Not sent, so the friend's slider keeps its own; the match uses the host's.
+    if (field == 8) return false;
+    auto* row = *reinterpret_cast<uint8_t**>(s + kRuleRow[field]);
+    if (!row || !Readable(row + 0x230, 0x30)) return false;
+    const int idx = *reinterpret_cast<int32_t*>(row + 0x258), n = *reinterpret_cast<int32_t*>(row + 0x238);
+    auto* options = *reinterpret_cast<uint8_t**>(row + 0x230);
+    if (idx < 0 || idx >= n || n > 64 || !Readable(options + idx * 0x28, 0x28)) return false;
+    const auto* key = reinterpret_cast<const FString*>(options + idx * 0x28 + 0x18);
+    if (!key->Data || key->Num < 1 || key->Num > 64 || !Readable(key->Data, key->Num * 2)) return false;
+    size_t i = 0;
+    for (; i + 1 < cap && i < static_cast<size_t>(key->Num - 1); ++i) out[i] = key->Data[i] > 32 && key->Data[i] < 127 ? static_cast<char>(key->Data[i]) : '_';
+    out[i] = 0;
+    return true;
+}
+void LobbyRules() {
+    static bool wasOpen = false; static char sent[700] = ""; static ULONGLONG sentAt = 0; static char applied[10][64];
+    uint8_t* state = CustomLobbyState();
+    uint8_t* s = state ? reinterpret_cast<uint8_t*(__fastcall*)(void*)>(0x140796180 + g_slide)(state) : nullptr;
+    if (!s || !Readable(s + 0x260, 0x104)) { wasOpen = false; return; }
+    if (!wasOpen) { wasOpen = true; memset(applied, 0, sizeof(applied)); sent[0] = 0; }
+    if (!g_guest) {   // the host: what it shows now, to the launcher (again every few seconds, in case one went missing)
+        char text[700] = "", v[64];
+        for (int f = 0; f < 10; ++f) if (RuleNow(s, f, v, sizeof(v)) && v[0]) { char line[80]; sprintf_s(line, "%s%d %s", text[0] ? "\n" : "", f, v); strcat_s(text, line); }
+        if (strcmp(text, sent) != 0 || GetTickCount64() - sentAt > 3000) { if (strcmp(text, sent) != 0) Log("rules: %s", text); strcpy_s(sent, text); sentAt = GetTickCount64(); WriteText(L"rules.txt", text); }
+        return;
+    }
+    static ULONGLONG at[10];
+    for (int f = 0; f < 10; ++f) {   // a guest: the host's, whenever this game shows something else (at most every 2 s, so it never fights)
+        char v[64];
+        if (!g_ruleSet[f] || (RuleNow(s, f, v, sizeof(v)) && strcmp(v, g_rule[f]) == 0)) continue;
+        if (strcmp(applied[f], g_rule[f]) == 0 && GetTickCount64() - at[f] < 2000) continue;
+        strcpy_s(applied[f], g_rule[f]); at[f] = GetTickCount64();
+        FString value{}; SetFString(&value, g_rule[f]);
+        Log("rule %d: %s -> %s", f, v, g_rule[f]);
+        reinterpret_cast<void(__fastcall*)(void*, int32_t, FString*)>(0x14084EE70 + g_slide)(s, f, &value);
+    }
+}
+void RoomChanged() {
+    static char last[1024] = "";
+    static wchar_t file[MAX_PATH] = L"";
+    if (!file[0]) { wchar_t dir[MAX_PATH] = L""; ReadArg(L"-QLLog=", dir, MAX_PATH); if (!dir[0]) return; swprintf_s(file, L"%ls\\room.txt", dir); }
+    char text[1024] = ""; FILE* f = nullptr;
+    if (!_wfopen_s(&f, file, L"rb") && f) { text[fread(text, 1, sizeof(text) - 1, f)] = 0; fclose(f); }
+    auto* service = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(g_gameInstance) + kOnlineServiceOffset);
+    if (service && !reinterpret_cast<void*(__fastcall*)(void*)>(kLocalPlayer + g_slide)(service)) {   // its session is gone: a new one
+        static ULONGLONG made = 0;
+        if (GetTickCount64() - made > 5000) { made = GetTickCount64(); CreateParty("it was lost"); }
+        return;
+    }
+    if (g_leaveSoon) {
+        g_leaveSoon = false; g_roomSize = 0;
+        last[0] = 1; last[1] = 0;   // look at room.txt again, once the launcher has left
+        auto* list = service ? reinterpret_cast<PartyArray*>(service + 0xE8) : nullptr;
+        PartyArray alone{};
+        if (list && list->Data && list->Num > 0 && list->Num <= 16)
+            for (int32_t i = 0; i < list->Num; ++i) if (list->Data[i].member && !IsOurs(list->Data[i].member)) AddMember(&alone, list->Data[i].member);
+        if (alone.Num) HookedPartyData(service, &alone);
+        return;
+    }
+    if (GetTickCount64() < g_quietUntil) return;
+    auto* now = service ? reinterpret_cast<PartyArray*>(service + 0xE8) : nullptr;
+    if (!now || now->Num < 1 || now->Num > 16 || !now->Data || !*reinterpret_cast<void**>(service + 0xD8)) return;   // no party yet: later
+    bool there = false;
+    for (int32_t i = 0; i < now->Num; ++i) there |= now->Data[i].member && IsOurs(now->Data[i].member);
+    if (strcmp(text, last) == 0 && (there || !g_roomSize)) return;   // (a new party, after a match, has none of them)
+    strcpy_s(last, text);
+    g_roomSize = 0;
+    memset(g_ruleSet, 0, sizeof(g_ruleSet));
+    char* next = nullptr;
+    for (char* line = strtok_s(text, "\r\n", &next); line; line = strtok_s(nullptr, "\r\n", &next)) {
+        char id[48], name[32], face[16] = ""; int team;
+        if (sscanf_s(line, "me %d", &team) == 1) { g_mySeat = team; continue; }
+        if (sscanf_s(line, "guest %d", &team) == 1) { g_guest = team != 0; continue; }
+        if (strncmp(line, "rule ", 5) == 0) {
+            int f = -1; char v[64] = "";
+            if (sscanf_s(line + 5, "%d %63s", &f, v, 64) == 2 && f >= 0 && f < 10) { strcpy_s(g_rule[f], v); g_ruleSet[f] = true; }
+            continue;
+        }
+        if (sscanf_s(line, "follow %d", &team) == 1) {   // the party's leader is in Custom Match (1) or left it (0): this player goes along
+            static int following = 0;
+            if (team != following) { following = team; Log("follow: %d", team); reinterpret_cast<void(__fastcall*)(void*, bool)>(0x140815C50 + g_slide)(g_partyHud, team != 0); }
+            continue;
+        }
+        if (g_roomSize >= 4 || sscanf_s(line, "%47s %31s %d %15s", id, 48, name, 32, &team, face, 16) < 3 || strlen(id) != 36) continue;
+        Person(id, name, face);
+        Roommate& r = g_room[g_roomSize++];
+        strcpy_s(r.id, id); strcpy_s(r.name, name); r.team = team;
+        char* h = r.hex; h[0] = '5'; h[1] = '1'; h[2] = '4'; h[3] = 'C'; h += 4;
+        for (const char* p = id; *p; ++p) if (*p != '-') *h++ = static_cast<char>(toupper(*p));
+        *h = 0;
+    }
+    PartyArray real{};   // the game's own members; the hook adds the room's. UpdatePartyData frees the list
+    for (int32_t i = 0; i < now->Num; ++i) if (now->Data[i].member && !IsOurs(now->Data[i].member)) AddMember(&real, now->Data[i].member);
+    Log("room: %d others", g_roomSize);
+    HookedPartyData(service, &real);
+}
+void CALLBACK PlayWhenAsked(HWND, UINT, UINT_PTR, DWORD) {
+    if (g_partyHud && g_menuWorld && World() == g_menuWorld) {
+        RoomChanged();
+        if (auto* service = *reinterpret_cast<uint8_t**>(static_cast<uint8_t*>(g_gameInstance) + kOnlineServiceOffset)) FriendsChanged(service);
+        InviteCame();
+        InviteDeclined();
+        ScreenChanged();
+        LobbyRules();
+        char stop[8];
+        if (ReadText(L"stop.txt", stop, sizeof(stop), true)) { Log("the leader stopped searching"); reinterpret_cast<void(__fastcall*)(void*)>(0x140808240 + g_slide)(g_partyHud); }
+    }
+    static wchar_t file[MAX_PATH] = L"";
+    if (!file[0]) { wchar_t dir[MAX_PATH] = L""; ReadArg(L"-QLLog=", dir, MAX_PATH); if (!dir[0]) return; swprintf_s(file, L"%ls\\play.txt", dir); DeleteFileW(file); return; }   // (one from before this game)
+    if (GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES) return;
+    // Its text may name the queue (ETWMatchQueueType: 1 CasualSingles, 2 CasualDoubles, 3 CasualDoublesWithParty, 4 RankedSingles,
+    // 5 RankedDoubles, 6 RankedDoublesWithParty); anything else ("play", "go") is 1, as before.
+    int queue = 1;
+    { FILE* f = nullptr; char t[8] = ""; if (!_wfopen_s(&f, file, L"rb") && f) { t[fread(t, 1, sizeof(t) - 1, f)] = 0; fclose(f); } if (t[0] >= '1' && t[0] <= '6' && (t[1] == 0 || t[1] == '\r' || t[1] == '\n')) queue = t[0] - '0'; }
+    DeleteFileW(file);
+    if (!g_partyHud || !g_menuWorld || World() != g_menuWorld) { Log("room started: not in the menu"); return; }
+    Log("room started: PLAY (queue %d)", queue);
+    g_playing = true;   // (going along with the leader)
+    reinterpret_cast<void(__fastcall*)(void*, uint8_t)>(kHudStartQueue + g_slide)(g_partyHud, static_cast<uint8_t>(queue));
+    g_playing = false;
+}
+
 void __fastcall HookedHudAfterLogin(void* hud, bool ok, void* msg) {
     reinterpret_cast<HudAfterLoginFn>(kHudAfterLogin + g_slide)(hud, ok, msg);
+    if (ok) {
+        g_menuWorld = World();
+        static bool watching = false;
+        if (!watching) { watching = true; SetTimer(nullptr, 0, 500, PlayWhenAsked); }
+    }
     if (!ok || hud == g_partyHud) return;
     g_partyHud = hud;
     CreateParty("menu");
@@ -344,24 +769,6 @@ bool __fastcall HookedResultLookup(void* json, const FString* key, void* out) {
     return reinterpret_cast<bool(__fastcall*)(void*, const FString*, void*)>(kTryGetObject + g_slide)(json, empty ? &anyone : key, out);
 }
 
-// The menus and the Custom Match lobby showed "720066006F00..." (the online id as hex) instead of the player's name. Alone in the party, that
-// member is us. The service's UpdatePartyData(TArray<TSharedPtr<member>>): the name is an FString at member+0x38, and the hex is far longer
-// than any name, so it is written over it.
-constexpr uintptr_t kUpdateParty = 0x1404732E0;
-constexpr uintptr_t kUpdatePartySlots[] = { 0x142BDAF08, 0x142BDB330 };
-struct PartyArray { uint8_t** Data; int32_t Num, Max; };
-void __fastcall HookedUpdateParty(void* service, PartyArray* members) {
-    if (members && members->Num == 1 && members->Data && members->Data[0]) {
-        auto* name = reinterpret_cast<FString*>(members->Data[0] + 0x38);
-        const int32_t n = static_cast<int32_t>(wcslen(g_user)) + 1;
-        if (name->Data && name->Num >= n && n > 1 && wcscmp(name->Data, g_user) != 0) {
-            memcpy(const_cast<wchar_t*>(name->Data), g_user, n * sizeof(wchar_t));
-            name->Num = n;
-        }
-    }
-    reinterpret_cast<void(__fastcall*)(void*, PartyArray*)>(kUpdateParty + g_slide)(service, members);
-}
-
 // The same function (ATimeWatchGameMode::MatchResultUpdateCompleted) makes an empty JSON object and a reader on our reply, and then this build
 // never reads the one into the other, so nobody is ever found. Both go through the same small engine function right after they are made
 // (VA 0x1402D2C80, first argument: the local shared pointer): note the object, and once the reader is there, read it in
@@ -392,13 +799,6 @@ void NamesAndResults() {
     }
     if (void* stub = MakeJumpStubNear(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), reinterpret_cast<void*>(&HookedResultLookup)))
         RedirectCall(kResultLookup, kTryGetObject, stub);
-    for (uintptr_t va : kUpdatePartySlots) {
-        auto* slot = reinterpret_cast<uintptr_t*>(va + g_slide);
-        if (*slot != kUpdateParty + g_slide) { Log("party names: slot %p holds %p - not hooking", (void*)va, (void*)*slot); continue; }
-        DWORD old; VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old);
-        *slot = reinterpret_cast<uintptr_t>(&HookedUpdateParty);
-        VirtualProtect(slot, sizeof(*slot), old, &old);
-    }
 }
 
 // ---- A match server's players and commands (-QLServer) ----
@@ -462,6 +862,7 @@ int FindPlayer(uint8_t* controller, int* place) {
     wchar_t path[MAX_PATH]; swprintf_s(path, L"%s\\players.txt", g_serverDir);
     FILE* f = nullptr;
     if (!state || _wfopen_s(&f, path, L"r") || !f) return -2;
+    if (!Readable(state + 0x228, 0x2D8)) { fclose(f); Log("player state %p not readable yet", state); return -2; }   // past its end lies unmapped memory: the scan below crashed the server (12-08)
     int team = -1; char line[400], name[32], id[64], character[96], style[96]; int t, count[2] = {};
     while (team < 0 && fgets(line, sizeof(line), f)) {
         character[0] = style[0] = 0;
@@ -469,6 +870,7 @@ int FindPlayer(uint8_t* controller, int* place) {
         wchar_t w[32]; size_t len = 0; mbstowcs_s(&len, w, name, 31);   // len counts the terminator
         for (int o = 0x228; o < 0x500; o += 8) {                        // the player's name: an FString somewhere in the player state
             const auto* str = reinterpret_cast<const FString*>(state + o);
+            if (!Readable(str, sizeof(FString))) break;
             if (o == 0x340 || str->Num != static_cast<int>(len) || str->Max < str->Num || str->Max > 256 || !Readable(str->Data, len * 2)) continue;
             if (_wcsnicmp(str->Data, w, len) == 0) { team = t; break; }
         }
@@ -496,6 +898,7 @@ bool LookOf(uint8_t* state, char* character, char* style, char* who) {
         wchar_t w[32]; size_t len = 0; mbstowcs_s(&len, w, who, 31);
         for (int o = 0x228; o < 0x500 && !found; o += 8) {
             const auto* str = reinterpret_cast<const FString*>(state + o);
+            if (!Readable(str, sizeof(FString))) break;
             if (o == 0x340 || o == 0x3A0 || o == 0x3B0 || str->Num != static_cast<int>(len) || str->Max < str->Num || str->Max > 256 || !Readable(str->Data, len * 2)) continue;
             found = _wcsnicmp(str->Data, w, len) == 0;
         }
@@ -705,7 +1108,7 @@ DWORD WINAPI Install(LPVOID) {
     VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &old);
     *slot = reinterpret_cast<uintptr_t>(&HookedInit);
     VirtualProtect(slot, sizeof(*slot), old, &old);
-    if (!g_isServer) HookOnlineService();
+    if (!g_isServer) { HookOnlineService(); HookFriends(); }
     NamesAndResults();
     Log("hooked UTimeWatchGameInstance::Init, user '%ls'", g_user);
     return 0;

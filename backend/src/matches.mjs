@@ -35,7 +35,21 @@ export function createMatches(store, rewardTiers, now = Date.now) {
   const { log } = store;
   const tickets = new Map(), matches = new Map(), rooms = new Map(), boxes = new Map();
   let lastMap = '';
+  // Room codes: never two rooms with the same one, and a used one is not given out again for the next few thousand rooms. When a room ends, whoever
+  // typed its code and did not come is sent nowhere (not to the next room that gets that code).
+  const usedCodes = [];
+  function newCode() {
+    let code; do code = String(crypto.randomInt(1000, 10000)); while (rooms.has(code) || usedCodes.includes(code));
+    usedCodes.push(code); if (usedCodes.length > 4000) usedCodes.shift();
+    return code;
+  }
+  function endRoom(code) {
+    rooms.delete(code);
+    for (const p of Object.values(store.players)) if (p.room === code) p.room = '';
+  }
+  for (const p of Object.values(store.players)) if (p.room) p.room = ''; // codes from before a restart
   const nameOf = (id) => store.players[id]?.userName || '?';
+  const faceOf = (id) => (store.players[id]?.look?.character || '').split('.').pop();
   const low = (id) => nameOf(id).toLowerCase();
 
   // ---- boxes ----
@@ -76,7 +90,7 @@ export function createMatches(store, rewardTiers, now = Date.now) {
     if (r.state === 'playing' && ['starting', 'ready'].includes(m.state)) m.state = 'playing';
     if (r.state === 'closed') return close(m, r.error || 'the server closed');
     // a whole team left while it was running: it gives up
-    if (m.state === 'playing' && !m.custom && !m.forfeited) {
+    if (m.state === 'playing' && !m.forfeited && [0, 1].every((t) => m.players.some((p) => p.team === t))) {
       const gone = [0, 1].filter((t) => m.players.filter((p) => p.team === t).every((p) => m.left.has(low(p.userId))));
       if (gone.length === 1) { m.forfeited = true; m.cmd = `forfeit ${gone[0]}`; log(`match ${m.id}: team ${gone[0]} left`); }
     }
@@ -86,7 +100,7 @@ export function createMatches(store, rewardTiers, now = Date.now) {
     if (m.state === 'closed') return;
     if (!m.result) log(`match ${m.id} closed: ${why}`);
     m.state = 'closed';
-    for (const [code, r] of rooms) if (r.match === m.id) rooms.delete(code);
+    for (const [code, r] of rooms) if (r.match === m.id) endRoom(code);
     for (const t of tickets.values()) if (t.match === m.id && t.status === 'PLACING') { t.status = 'SEARCHING'; t.match = ''; } // it never started: they search on
     setTimeout(() => matches.delete(m.id), 60000).unref();
   }
@@ -108,6 +122,7 @@ export function createMatches(store, rewardTiers, now = Date.now) {
     const x = partyOf(userId);
     if (!x) return;
     x.members = x.members.filter((u) => u !== userId);
+    if (store.players[userId] && roomWith(userId)?.owner !== userId) leaveRoom(store.players[userId]);
     for (const [id, t] of tickets) if (t.userId === userId && t.party) drop(id);
     if (x.members.length <= 1) { parties.delete(x.id); for (const [id, t] of tickets) if (t.party === x.id) t.party = ''; return; }
     if (x.leader === userId) x.leader = x.members[0];
@@ -133,6 +148,8 @@ export function createMatches(store, rewardTiers, now = Date.now) {
       x.invited.delete(userId); x.members.push(userId);
       for (const [id, t] of tickets) if (t.userId === userId) drop(id);
       log(`party: ${nameOf(userId)} joined ${nameOf(leader)}'s party`);
+      const room = [...rooms.values()].find((r) => r.owner === leader);   // the leader is in Custom Match: a seat there
+      if (room && store.players[userId]) joinRoom(store.players[userId], room.code);
       return '';
     },
     decline(userId, leader) { const x = partyOf(leader); if (x) { x.invited.delete(userId); if (x.members.length <= 1 && !x.invited.size) parties.delete(x.id); } },
@@ -141,9 +158,9 @@ export function createMatches(store, rewardTiers, now = Date.now) {
     invitesFor: (userId) => [...parties.values()].filter((x) => x.invited.has(userId) && now() - x.invited.get(userId) < INVITE_MS).map((x) => x.leader),
     view(userId) {
       const x = partyOf(userId);
-      if (!x) { const mine = [...parties.values()].find((y) => y.leader === userId); return mine ? { leader: nameOf(userId), members: [{ name: nameOf(userId), searching: false }], invited: [...mine.invited.keys()].map(nameOf) } : null; }
+      if (!x) { const mine = [...parties.values()].find((y) => y.leader === userId); return mine ? { leader: nameOf(userId), members: [{ id: userId, name: nameOf(userId), searching: false }], invited: [...mine.invited.keys()].map(nameOf) } : null; }
       const searching = (u) => [...tickets.values()].some((t) => t.userId === u && t.party === x.id);
-      return { leader: nameOf(x.leader), members: x.members.map((u) => ({ name: nameOf(u), searching: searching(u) })), invited: [...x.invited.keys()].filter((u) => now() - x.invited.get(u) < INVITE_MS).map(nameOf) };
+      return { leader: nameOf(x.leader), members: x.members.map((u) => ({ id: u, face: faceOf(u), name: nameOf(u), searching: searching(u) })), invited: [...x.invited.keys()].filter((u) => now() - x.invited.get(u) < INVITE_MS).map(nameOf) };
     },
   };
 
@@ -215,10 +232,11 @@ export function createMatches(store, rewardTiers, now = Date.now) {
     for (const [id, t] of tickets) if (t.userId === p.userId) drop(id);
     // in a party: the leader's custom room, if they made one
     const x = partyOf(p.userId), leaderRoom = x && x.leader !== p.userId && [...rooms.values()].find((r) => r.owner === x.leader);
-    if (leaderRoom) p.room = leaderRoom.code;
-    const id = crypto.randomUUID(), room = p.room && rooms.has(p.room) ? p.room : '';
-    tickets.set(id, { userId: p.userId, ...queueOf(rule), status: 'SEARCHING', match: '', room, party: x && x.members.length > 1 && !room ? x.id : '', created: now(), lastPoll: now() });
-    if (room) enterRoom(p, room);
+    if (leaderRoom) joinRoom(p, leaderRoom.code);
+    // (a room that has not started yet: Play searches as usual, and the room still has their seat)
+    const id = crypto.randomUUID(), room = rooms.get(p.room)?.match ? p.room : '';
+    tickets.set(id, { userId: p.userId, ...queueOf(rule), status: 'SEARCHING', match: room ? rooms.get(room).match : '', room, party: x && x.members.length > 1 && !room ? x.id : '', created: now(), lastPoll: now() });
+    if (room) p.room = '';
     matchmake();
     return id;
   }
@@ -238,8 +256,8 @@ export function createMatches(store, rewardTiers, now = Date.now) {
     if (!t || !p || t.userId !== p.userId) return { success: true, Status: 'CANCELLED' };
     t.lastPoll = now();
     if (!t.room) matchmake();
-    const m = matches.get(t.room ? rooms.get(t.room)?.match : t.match);
-    if (t.room && !m) { tickets.delete(ticketId); return { success: true, Status: 'CANCELLED' }; }
+    const m = matches.get(t.match); // (for a room: the match it had when they pressed Play)
+    if (t.room && (!m || m.state === 'closed' || m.state === 'ended')) { tickets.delete(ticketId); return { success: true, Status: 'CANCELLED' }; }
     if (!m || !['ready', 'playing'].includes(m.state)) return { success: true, Status: t.room ? 'PLACING' : t.status === 'PARTY_WRONG_SIZE' ? 'SEARCHING' : t.status };
     t.status = 'COMPLETED';
     return goTo(m, p, ctx, 'COMPLETED');
@@ -257,31 +275,102 @@ export function createMatches(store, rewardTiers, now = Date.now) {
     return out;
   }
 
-  function startCustom(p, body) {
-    for (const [code, r] of rooms) {
-      if (r.owner !== p.userId) continue;
-      if (now() - r.created < 15000 && r.lobby === body.lobbyid) return r.ticket;
-      const m = matches.get(r.match);
-      if (m) close(m, 'a new room was made');
-      rooms.delete(code);
+  // A room: { code, owner, seats: [{ userId, team }], match ('' until the host presses Start in the game), lobby, ticket, created }. Its players pick
+  // their seats in the launcher; Start takes the seats as they are.
+  const roomWith = (userId) => [...rooms.values()].find((r) => r.seats.some((s) => s.userId === userId));
+  const SEATS = 2, WATCH = 2, WATCHERS = 3; // a team's seats; the "team" of those who only watch, and how many may
+  const onTeam = (r, team) => r.seats.filter((s) => s.team === team).length;
+  const inMatch = (m, userId) => !!m && (m.state === 'playing' || m.joined.has(low(userId)));
+
+  /** Gives up a seat. The host's leaving before the start ends the room. */
+  function leaveRoom(p) {
+    p.room = '';
+    const r = roomWith(p.userId), m = r && matches.get(r.match);
+    if (!r || inMatch(m, p.userId)) return;
+    if (r.owner === p.userId) { if (!m) endRoom(r.code); return; }
+    r.seats = r.seats.filter((s) => s.userId !== p.userId);
+    if (m) m.players = m.players.filter((x) => x.userId !== p.userId);
+  }
+  /** The host opened the game's Custom Match screen (their launcher sees it), or pressed Create in the launcher. Returns what is wrong, or ''. */
+  function openRoom(p) {
+    if (roomWith(p.userId)) return '';
+    if (partyOf(p.userId) && partyOf(p.userId).leader !== p.userId) return 'The party leader starts custom matches.';
+    if ([...matches.values()].some((m) => !['closed', 'ended'].includes(m.state) && m.players.some((x) => x.userId === p.userId))) return 'You are in a match.';
+    makeRoom(p);
+    return '';
+  }
+  function makeRoom(p) {
+    const r = { code: newCode(), owner: p.userId, seats: [{ userId: p.userId, team: 0 }], match: '', lobby: '', ticket: '', created: now() };
+    p.room = '';
+    rooms.set(r.code, r);
+    log(`custom room ${r.code} by ${p.userName}`);
+    const px = partyOf(p.userId);
+    if (px && px.leader === p.userId) for (const u of px.members) if (u !== p.userId && store.players[u] && !roomWith(u)) joinRoom(store.players[u], r.code);
+    return r;
+  }
+  function takeSeat(p, team) {
+    const r = roomWith(p.userId), m = r && matches.get(r.match), seat = r?.seats.find((s) => s.userId === p.userId);
+    if (!seat || ![0, 1, WATCH].includes(team)) return 'You are not in a room.';
+    if (seat.team === team) return '';
+    if (inMatch(m, p.userId)) return 'You are already in the match.';
+    if (m && (team === WATCH || seat.team === WATCH)) return 'The match has started.';
+    if (team === WATCH) { if (onTeam(r, WATCH) >= WATCHERS) return 'There are enough spectators.'; seat.team = WATCH; return ''; }
+    if (seat.team === WATCH) { const to = [team, 1 - team].find((x) => onTeam(r, x) < SEATS); if (to === undefined) return 'Both teams are full.'; seat.team = to; return ''; }
+    // into a full team, or leaving theirs empty (two players: a 1 vs 1 stays one): someone over there changes places with them
+    const put = (s, to) => { s.team = to; const x = m?.players.find((y) => y.userId === s.userId); if (x) x.team = to; };
+    if (onTeam(r, team) >= (m ? m.size : SEATS) || (onTeam(r, 1 - team) === 1 && onTeam(r, team) > 0)) {
+      const other = r.seats.find((s) => s.team === team && !inMatch(m, s.userId));
+      if (!other) return 'That team is full.';
+      put(other, 1 - team);
     }
+    put(seat, team);
+    return '';
+  }
+  /** The leader's Custom Match settings, as their game shows them ("<field> <value>" lines): the others' games show the same. */
+  function setRules(p, text) {
+    const r = roomWith(p.userId);
+    if (!r || r.owner !== p.userId) return 'Only the host sets the rules.';
+    const lines = String(text || '').split(/\r?\n/).map((l) => /^([0-9]) ([A-Za-z0-9_.:-]{1,64})$/.exec(l.trim())).filter(Boolean).slice(0, 10);
+    r.rules = lines.map((m) => `${m[1]} ${m[2]}`).join('\n');
+    return '';
+  }
+  function kickFromRoom(p, other) {
+    const r = roomWith(p.userId);
+    if (!r || r.owner !== p.userId || other.userId === p.userId || roomWith(other.userId) !== r) return 'You can remove players from your own room.';
+    if (inMatch(matches.get(r.match), other.userId)) return 'They are already in the match.';
+    leaveRoom(other);
+    return '';
+  }
+  const roomView = (userId) => {
+    const r = roomWith(userId), m = r && matches.get(r.match);
+    return r ? { code: r.code, owner: nameOf(r.owner), mine: r.owner === userId, started: !!m, state: m?.state || '', perTeam: m ? m.size : SEATS, rules: r.rules || '',
+      seats: r.seats.map((s) => ({ id: s.userId, face: faceOf(s.userId), name: nameOf(s.userId), team: s.team, host: s.userId === r.owner, joined: inMatch(m, s.userId) })) } : null;
+  };
+
+  function startCustom(p, body) {
+    let r = [...rooms.values()].find((x) => x.owner === p.userId);
+    const was = r && matches.get(r.match);
+    if (was) {
+      if (now() - r.started < 15000 && r.lobby === body.lobbyid && was.state !== 'closed') return r.ticket;
+      close(was, 'a new room was made');   // (ends that room)
+      r = null;
+    }
+    if (partyOf(p.userId) && partyOf(p.userId).leader !== p.userId) return '';
     const box = freeBox();
     if (!box) return '';
+    if (!r) { leaveRoom(p); r = makeRoom(p); }
     let d = body.matchData;
     try { if (typeof d === 'string') d = JSON.parse(d); } catch { d = null; }
     if (!d || typeof d !== 'object') d = {};
-    const size = Number(d.playerCountPerTeam) === 2 ? 2 : 1, players = [];
-    (Array.isArray(d.teams) ? d.teams : []).slice(0, 2).forEach((t, team) => (Array.isArray(t?.playersIDs) ? t.playersIDs : []).slice(0, size).forEach((id) => {
-      if (store.players[id] && !players.some((x) => x.userId === id)) players.push({ userId: id, team });
-    }));
-    if (!players.some((x) => x.userId === p.userId)) players.unshift({ userId: p.userId, team: 0 });
-    const m = makeMatch(box, { players, size, map: mapOfClass(d.levelName), settings: customSettings(d), custom: true });
-    let code; do code = String(crypto.randomInt(1000, 10000)); while (rooms.has(code));
-    rooms.set(code, { code, owner: p.userId, match: m.id, lobby: body.lobbyid, ticket: crypto.randomUUID(), created: now() });
-    log(`custom room ${code} by ${p.userName}`);
-    const px = partyOf(p.userId);
-    if (px && px.leader === p.userId) for (const u of px.members) if (u !== p.userId && store.players[u]) store.players[u].room = code;
-    return rooms.get(code).ticket;
+    // the game's own lobby only ever has the host in it: the seats are the launcher's. Two on a team need a 2 vs 2.
+    const own = r.seats.find((s) => s.userId === p.userId);
+    if (own.team === WATCH) own.team = onTeam(r, 0) <= onTeam(r, 1) ? 0 : 1; // whoever presses Start plays
+    const size = Math.max(Number(d.playerCountPerTeam) === 2 ? 2 : 1, onTeam(r, 0), onTeam(r, 1));
+    const m = makeMatch(box, { players: r.seats.filter((s) => s.team !== WATCH).map((s) => ({ ...s })), size, map: mapOfClass(d.levelName), settings: customSettings(d), custom: true });
+    Object.assign(r, { match: m.id, lobby: body.lobbyid, ticket: crypto.randomUUID(), started: now() });
+    for (const s of r.seats) if (s.userId !== p.userId && store.players[s.userId]) store.players[s.userId].room = s.team === WATCH ? '' : r.code;
+    log(`custom room ${r.code} started`);
+    return r.ticket;
   }
 
   const roomOf = (ticket) => { const r = [...rooms.values()].find((x) => x.ticket === ticket); return { r, m: r && matches.get(r.match) }; };
@@ -294,22 +383,27 @@ export function createMatches(store, rewardTiers, now = Date.now) {
   function stopCustom(p, ticket) {
     if (tickets.get(ticket)?.userId === p?.userId) drop(ticket);
     const { r, m } = roomOf(ticket);
-    if (p && m && r.owner === p.userId && m.state !== 'playing' && !m.joined.size) close(m, 'cancelled');
+    // before anyone is in: back to the room, with the same code and seats
+    if (p && m && r.owner === p.userId && m.state !== 'playing' && !m.joined.size) { r.match = ''; close(m, 'cancelled'); }
   }
 
-  /** A player typed a room's code in the launcher: the next Play in their game goes there. Returns what is wrong, or ''. */
+  /** A seat in a room: for the host's party, and the next Play in their game goes there. Returns what is wrong, or ''. */
   function joinRoom(p, code) {
     code = String(code ?? '').trim();
-    const m = matches.get(rooms.get(code)?.match);
-    if (!m || m.state === 'closed') return 'There is no room with that code.';
-    if (!m.players.some((x) => x.userId === p.userId) && m.players.length >= m.size * 2) return 'That room is full.';
-    p.room = code;
+    const r = rooms.get(code), m = r && matches.get(r.match);
+    if (!r || (r.match && (!m || m.state === 'closed' || m.state === 'ended'))) return 'There is no room with that code.';
+    if (!r.seats.some((s) => s.userId === p.userId)) {
+      const per = m ? m.size : SEATS;
+      if (onTeam(r, 0) + onTeam(r, 1) >= per * 2) return 'That room is full.';
+      if (roomWith(p.userId)?.match && roomWith(p.userId).owner === p.userId) return 'You are hosting a room.';
+      leaveRoom(p);
+      const team = onTeam(r, 1) < onTeam(r, 0) || onTeam(r, 0) >= per ? 1 : 0;
+      r.seats.push({ userId: p.userId, team });
+      if (m && !m.players.some((x) => x.userId === p.userId)) m.players.push({ userId: p.userId, team });
+      log(`${p.userName} is in room ${code}`);
+    }
+    if (r.owner !== p.userId) p.room = code;
     return '';
-  }
-  function enterRoom(p, code) {
-    const m = matches.get(rooms.get(code)?.match), count = (t) => m.players.filter((x) => x.team === t).length;
-    p.room = '';
-    if (m && m.players.length < m.size * 2 && !m.players.some((x) => x.userId === p.userId)) m.players.push({ userId: p.userId, team: count(1) < m.size ? 1 : 0 });
   }
 
   // ---- results ----
@@ -354,19 +448,23 @@ export function createMatches(store, rewardTiers, now = Date.now) {
     store.saveHistory();
     log(`match ${m.id} over (${r.endGameReason || '?'}): ${record.map((x) => `${x.name} ${x.won ? 'won' : 'lost'} ${x.before}->${x.after}`).join(', ')}`);
     m.result = reply; m.state = 'ended';
+    for (const [code, r] of rooms) if (r.match === m.id) endRoom(code);
     return reply;
   }
 
   function tick() {
     matchmake();
     for (const m of matches.values()) if (m.state !== 'closed' && now() - (boxes.get(m.box)?.lastSeen || 0) > 60000) close(m, 'its server machine went away');
-    for (const [code, r] of rooms) if (now() - r.created > ROOM_MS) rooms.delete(code);
+    for (const [code, r] of rooms) {
+      const host = store.players[r.owner];
+      if (now() - r.created > ROOM_MS || !host || host.banned || (!r.match && now() - Math.max(r.created, host.lastSeen || 0) > 120000)) endRoom(code); // (the host is gone)
+    }
   }
 
   const view = (m) => ({ id: m.id, mode: modeName(m), map: m.map, state: m.state, box: boxes.get(m.box)?.name || '?', port: m.port, created: m.created, room: [...rooms.values()].find((r) => r.match === m.id)?.code || '',
     players: m.players.map((p) => ({ name: nameOf(p.userId), team: p.team, joined: m.joined.has(low(p.userId)), left: m.left.has(low(p.userId)) })) });
   return {
-    tickets, matches, rooms, boxes, party, boxPoll, boxUp, running, startSearch, pollSearch, startCustom, pollCustom, stopCustom, joinRoom, result, close, tick, view,
+    tickets, matches, rooms, boxes, party, boxPoll, boxUp, running, startSearch, pollSearch, startCustom, pollCustom, stopCustom, joinRoom, leaveRoom, openRoom, takeSeat, setRules, kickFromRoom, roomView, result, close, tick, view,
     stopSearch: (id, p) => { const t = tickets.get(id); if (t && p && t.userId === p.userId) drop(id); },
     cancelSearches: (userId) => { for (const [id, t] of tickets) if (t.userId === userId) drop(id); },
     matchOf: (userId) => [...matches.values()].find((m) => !['closed', 'ended'].includes(m.state) && m.players.some((p) => p.userId === userId)),

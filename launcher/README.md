@@ -19,7 +19,7 @@ if you copied the game from a PC instead, pick its TimeWatch folder. If it says 
 |---|---|
 | Play | The game's status and a big PLAY button; live searches per mode (click one to start the game in that mode); news |
 | Matchmaking | Casual and ranked, solos and duos: start the game searching that mode |
-| Custom Rooms | Your room's code to share, or join someone's room by code |
+| Custom matches | In the game: invite friends with the **+**, then open **Custom Match** |
 | Leaderboard | Ranked and casual standings |
 | History | Ratings, wins and losses, your last matches |
 | Friends | Friends, requests, and your party |
@@ -30,7 +30,7 @@ if you copied the game from a PC instead, pick its TimeWatch folder. If it says 
 
 | Party | 1v1 | 2v2 | Custom Match |
 |---|---|---|---|
-| 2 players | You play each other | You're one team | The others follow the leader's room |
+| 2 players | You play each other | You're one team | Everyone gets a seat on Team 1 or Team 2 |
 | 4 players | – | You play each other | Same |
 
 Matches inside a party don't change ratings.

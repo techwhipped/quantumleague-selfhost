@@ -12,7 +12,7 @@ const MAX_FRIENDS = 200;
 
 export function createApi(store, matches, game) {
   const tries = limiter(20, 600000), adminTries = limiter(10, 600000), signups = limiter(store.config.signupsPerHour || 5, 3600000);
-  const friendTries = limiter(30, 600000);
+  const friendTries = limiter(30, 600000), roomTries = limiter(30, 600000), rulesTries = limiter(120, 60000);
   const admins = store.adminSessions; // hashed token -> { until, user }
   const endAdminSessions = (user, but = '') => { for (const [t, s] of Object.entries(admins)) if (s.user === user && t !== but) delete admins[t]; store.saveAdminSessions(); };
   // Admin accounts: { username, passwordHash }. An install from before 12-07 had one password and no name: it becomes "admin".
@@ -73,12 +73,12 @@ export function createApi(store, matches, game) {
         community: store.config.name, news: store.config.news, newsTitle: store.config.newsTitle || '', links: Object.fromEntries(LINKS.map((k) => [k, store.config.links?.[k] || ''])),
         name: p.userName, level: p.level, xp: p.xp, coins: p.coins, stats: p.stats,
         banned: !!p.banned, banReason: p.banned ? p.banReason || '' : '', bannedAt: p.banned ? p.bannedAt || 0 : 0,
-        room: p.room && matches.rooms.has(p.room) ? p.room : '', myRoom: [...matches.rooms.values()].find((r) => r.owner === p.userId)?.code || '', match: m ? matches.view(m) : null,
+        room: p.room && matches.rooms.has(p.room) ? p.room : '', lobby: matches.roomView(p.userId), match: m ? matches.view(m) : null,
         online: Object.values(store.players).filter((x) => online(x) && !x.banned).map((x) => x.userName).sort(),
         servers: [...matches.boxes.values()].filter(matches.boxUp).map((x) => ({ name: x.name, running: matches.running(x), capacity: x.capacity, paused: x.paused || !!x.problem })),
         activeMatches: [...matches.matches.values()].filter((x) => ['ready', 'playing'].includes(x.state)).length,
         queues: ['Casual solos', 'Casual duos', 'Ranked solos', 'Ranked duos'].map((name, i) => ({ name, need: i % 2 ? 4 : 2, searching: searching.filter((t) => t.ranked === i > 1 && t.size === 1 + i % 2).length })),
-        friends: named(list(p, 'friends')).map((x) => ({ name: x.userName, online: online(x) && !x.banned, playing: !!matches.matchOf(x.userId), level: x.level })).sort((a, b) => b.online - a.online || a.name.localeCompare(b.name)),
+        friends: named(list(p, 'friends')).map((x) => ({ id: x.userId, face: (x.look?.character || '').split('.').pop(), name: x.userName, online: online(x) && !x.banned, playing: !!matches.matchOf(x.userId), level: x.level })).sort((a, b) => b.online - a.online || a.name.localeCompare(b.name)),
         requests: named(list(p, 'requests')).map((x) => x.userName),
         sent: named(list(p, 'sent')).map((x) => x.userName),
         party: matches.party.view(p.userId), partyInvites: matches.party.invitesFor(p.userId).map((u) => store.players[u]?.userName).filter(Boolean),
@@ -94,8 +94,11 @@ export function createApi(store, matches, game) {
     },
     session: (b, c, p) => ({ body: { session: store.newSession(p.userId, 'game'), name: p.userName } }),
     leaderboard: (b) => ({ body: { entries: game.leaderboard(b.kind === 'casual' ? 'casual' : 'ranked', b.size === 'Doubles' ? 'Doubles' : 'Single').slice(0, 50).map(({ userId, ...x }) => x) } }),
-    'room-join': (b, c, p) => { const e = matches.joinRoom(p, b.code); return e ? no(e) : ok; },
-    'room-leave': (b, c, p) => { p.room = ''; return ok; },
+    'room-leave': (b, c, p) => { matches.leaveRoom(p); return ok; },
+    'room-open': (b, c, p) => { if (!roomTries(p.userId)) return no('Too many rooms. Wait ten minutes.', 429); const e = matches.openRoom(p); return e ? no(e) : ok; },
+    'room-rules': (b, c, p) => { if (!rulesTries(p.userId)) return no('Too many changes. Wait a minute.', 429); const e = matches.setRules(p, b.rules); return e ? no(e) : ok; },
+    'room-seat': (b, c, p) => { const e = matches.takeSeat(p, b.team); return e ? no(e) : ok; },
+    'room-kick': (b, c, p) => { const o = store.byName(b.name || ''), e = o ? matches.kickFromRoom(p, o) : ''; return e ? no(e) : ok; },
     code: (b, c, p) => ({ body: { code: newCode(p) } }),
     // ---- parties: friends who go into matches together ----
     'party-invite'(b, c, p) {
@@ -171,7 +174,7 @@ export function createApi(store, matches, game) {
       p.banned = !!b.banned;
       p.banReason = p.banned ? String(b.reason || '').slice(0, 300) : '';
       p.bannedAt = p.banned ? Date.now() : 0;
-      if (p.banned) { store.dropSessions(p.userId, 'game'); matches.cancelSearches(p.userId); matches.party.leave(p.userId); p.room = ''; }
+      if (p.banned) { store.dropSessions(p.userId, 'game'); matches.cancelSearches(p.userId); matches.party.leave(p.userId); matches.leaveRoom(p); }
       store.savePlayers(); store.log(`admin: ${p.userName} ${p.banned ? `banned${p.banReason ? ` (${p.banReason})` : ''}` : 'unbanned'}`);
       return ok;
     },

@@ -13,7 +13,7 @@ namespace QLSelfHost;
 
 internal static class Program
 {
-    public const string Version = "1.0.1";
+    public const string Version = "1.0.2";
     public const string Scheme = "quantumleague-selfhost";
     private static readonly string Pipe = "ql-selfhost-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Settings.Folder)))[..12];
     /// <summary>The address from an invite link the launcher was opened with ("" otherwise).</summary>

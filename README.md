@@ -1,20 +1,24 @@
 # Quantum League Revival (self-host edition)
 
-Quantum League Revival brings Quantum League back: casual and ranked, solos and duos, custom rooms, parties and
+Quantum League Revival brings Quantum League back: casual and ranked, solos and duos, custom matches, parties and
 ratings, on servers anyone can run. This repository holds everything a community needs: the backend, the server
 machines that run matches (Windows or Linux), the game mod (`QLClient.dll`) and the players' launcher.
 
 > **Status: early.** Everything listed below works and has been played, but it is new: expect rough edges, and please
 > report them under Issues.
 
+## Just want to play?
+
+Download the launcher from [Releases](https://github.com/techwhipped/quantumleague-selfhost/releases/latest): `QuantumLeague-Revival-<version>.zip` (Windows) or `QuantumLeague-Revival-<version>-linux.tar.gz` (Linux). Unpack it, start **QuantumLeague-Revival**, type the address of a community (yours or someone else's) and press **PLAY**. Nothing else to set up: it finds your Steam copy of Quantum League by itself, or asks once where the game is.
+
 ## What's here
 
 | Path | What it is | Read |
 |---|---|---|
-| [`backend/`](backend/) | Accounts (no passwords: sign-in codes), matchmaking, ratings, custom rooms, parties, friends, results, and the admin page. Node.js, no packages. | [Self-hosting, step 1](SELF-HOSTING.md#1-your-backend) |
+| [`backend/`](backend/) | Accounts (no passwords: sign-in codes), matchmaking, ratings, custom matches, parties, friends, results, and the admin page. Node.js, no packages. | [Self-hosting, step 1](SELF-HOSTING.md#1-your-backend) |
 | [`agent/`](agent/) | The server machine: starts a dedicated match server for every match the backend makes, watches it and closes it. Windows natively, Linux under Wine. | [Self-hosting, step 2](SELF-HOSTING.md#2-your-server-machines) |
 | [`client/`](client/) | `QLClient.dll` (the changes to the running game, for players and match servers) and `QLStart.exe` (starts the game with it). | [`BUILDING.md`](BUILDING.md) |
-| [`launcher/`](launcher/) | **Quantum League Revival**: the players' launcher (Windows and Linux; .NET 8, Avalonia). Sign in, play, matchmaking, custom rooms, leaderboard, history, friends and party. | [launcher/README.md](launcher/README.md) |
+| [`launcher/`](launcher/) | **Quantum League Revival**: the players' launcher (Windows and Linux; .NET 8, Avalonia). Sign in, play, matchmaking, friends and invites (shown in the game), leaderboard, history and party. | [launcher/README.md](launcher/README.md) |
 | [`setup/`](setup/), `Install.bat`, `Install-Server.bat` | **Installers**: Windows (`Install.bat` for everything on one PC, `Install-Server.bat` for a PC that only runs matches) and Linux (`setup/install-linux.sh`). `make-kit.py` packs the server kit. | [Quick install](SELF-HOSTING.md#quick-install) |
 | [`test/`](test/) | `e2e.mjs`: real matches with hidden copies of the game, every mode. | [Tests](#tests) |
 | [Releases](../../releases) | `QuantumLeague-SelfHost-Server-*.zip`: the ready-built server kit (both systems). `QuantumLeague-Revival-*`: the launcher for players (Windows and Linux). | |
