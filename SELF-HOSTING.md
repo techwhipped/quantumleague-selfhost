@@ -44,7 +44,30 @@ that run at boot, opens the firewall (ufw or firewalld) and prints the address f
 `journalctl -u ql-agent -f`, `backend/data/backend.log`, `agent/data/agent.log`, and the last 10 matches in `agent/data/match-logs`. Without systemd: `--no-service`,
 then `sh setup/start.sh` / `sh setup/stop.sh`.
 
-Run either installer again any time to update; your data and settings stay.
+### Updating your server
+
+Your players, ratings and settings stay through an update. They live in `backend/data`.
+
+**Windows**
+
+1. Double-click **`Stop.bat`** in your server folder.
+2. Copy the **`backend\data`** folder somewhere safe, as a backup.
+3. Download the new **`QuantumLeague-SelfHost-Server-*.zip`** and unpack it.
+4. Copy everything **inside** the new folder over your old server folder, and say yes to replacing the files.
+5. Double-click **`Start.bat`**.
+
+A PC that only runs matches (set up with `Install-Server.bat`) updates the same way.
+
+**Linux**
+
+1. Stop it: `sudo systemctl stop ql-agent ql-backend` (without services: `sh setup/stop.sh`).
+2. Copy `backend/data` somewhere safe, as a backup.
+3. Unpack the new kit and copy everything **inside** it over your old server folder.
+4. Start it again: `sudo systemctl start ql-backend ql-agent` (without services: `sh setup/start.sh`).
+
+Running the installer again (`Install.bat`, or `install-linux.sh`) also works and keeps your data. Do it when the
+release notes say so.
+
 
 ## 1. Your backend
 

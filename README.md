@@ -81,6 +81,30 @@ sudo sh setup/install-linux.sh --game /path/to/TimeWatch --open
 
 Open the link it shows at the end and make your admin account. The full guide is [`SELF-HOSTING.md`](SELF-HOSTING.md).
 
+### Updating your server
+
+Your players, ratings and settings stay through an update. They live in `backend/data`.
+
+**Windows**
+
+1. Double-click **`Stop.bat`** in your server folder.
+2. Copy the **`backend\data`** folder somewhere safe, as a backup.
+3. Download the new **`QuantumLeague-SelfHost-Server-*.zip`** and unpack it.
+4. Copy everything **inside** the new folder over your old server folder, and say yes to replacing the files.
+5. Double-click **`Start.bat`**.
+
+A PC that only runs matches (set up with `Install-Server.bat`) updates the same way.
+
+**Linux**
+
+1. Stop it: `sudo systemctl stop ql-agent ql-backend` (without services: `sh setup/stop.sh`).
+2. Copy `backend/data` somewhere safe, as a backup.
+3. Unpack the new kit and copy everything **inside** it over your old server folder.
+4. Start it again: `sudo systemctl start ql-backend ql-agent` (without services: `sh setup/start.sh`).
+
+Running the installer again (`Install.bat`, or `install-linux.sh`) also works and keeps your data. Do it when the
+release notes say so.
+
 ## Keep your home address private
 
 Hosting at home normally means giving players your home internet address (your IP). You don't have to:
