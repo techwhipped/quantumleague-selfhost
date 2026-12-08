@@ -4,15 +4,16 @@
 #
 #   sh setup/install-linux.sh --game /path/to/TimeWatch [--name "My League"] [--open] [--capacity 4]
 #   sh setup/install-linux.sh --machine --backend http://ADDRESS:8090 --key KEY --game /path/to/TimeWatch     (match servers only)
+#   --port NUMBER     the backend's port (default: 8090, or the one you set before)
 #   --address IP      what players connect to for matches (default: this machine's address as the backend sees it)
 #   --no-service      do not install the services that start it at boot (use start.sh / stop.sh)
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-GAME=""; NAME=""; OPEN=0; MACHINE=0; BACKEND=""; KEY=""; ADDRESS=""; CAPACITY=""; SERVICE=1
+GAME=""; NAME=""; OPEN=0; MACHINE=0; BACKEND=""; KEY=""; ADDRESS=""; CAPACITY=""; PORT=""; SERVICE=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --game) GAME=$2; shift 2 ;; --name) NAME=$2; shift 2 ;; --open) OPEN=1; shift ;; --machine) MACHINE=1; OPEN=1; shift ;;
-    --backend) BACKEND=$2; shift 2 ;; --key) KEY=$2; shift 2 ;; --address) ADDRESS=$2; shift 2 ;; --capacity) CAPACITY=$2; shift 2 ;;
+    --backend) BACKEND=$2; shift 2 ;; --key) KEY=$2; shift 2 ;; --address) ADDRESS=$2; shift 2 ;; --capacity) CAPACITY=$2; shift 2 ;; --port) PORT=$2; shift 2 ;;
     --no-service) SERVICE=0; shift ;; *) echo "Unknown option: $1"; exit 2 ;;
   esac
 done
@@ -63,9 +64,10 @@ if [ $MACHINE = 0 ]; then
   [ -n "$NAME" ] || NAME="Quantum League"
   if [ $OPEN = 0 ] && [ -t 0 ]; then printf 'Should other PCs be able to join? [y/N] '; read -r a; case "$a" in y*|Y*) OPEN=1 ;; esac; fi
   BIND=127.0.0.1; [ $OPEN = 1 ] && BIND=0.0.0.0
-  node backend/setup.mjs --name "$NAME" --bind "$BIND"
+  [ -n "$PORT" ] || PORT=$(node -e "try{console.log(require('./backend/data/config.json').port||8090)}catch{console.log(8090)}")
+  node backend/setup.mjs --name "$NAME" --port "$PORT" --bind "$BIND"
   node backend/make-catalog.mjs "$EXE" || die "Use your own, complete copy of the game (build 6540531)."
-  KEY=$(node -p "require('./backend/data/config.json').agentKey"); BACKEND=http://127.0.0.1:8090
+  KEY=$(node -p "require('./backend/data/config.json').agentKey"); BACKEND=http://127.0.0.1:$PORT
   rm -f "$ROOT/MACHINE-ONLY.txt"
 else
   [ -n "$BACKEND" ] && [ -n "$KEY" ] || die "--machine needs --backend http://ADDRESS:8090 and --key KEY (the admin page shows the key)."
@@ -83,11 +85,11 @@ fs.writeFileSync(f,JSON.stringify(a,null,1),{mode:0o600})"
 
 # ---- firewall ----
 if [ $OPEN = 1 ] && command -v ufw >/dev/null 2>&1 && $SUDO ufw status 2>/dev/null | grep -q "Status: active"; then
-  [ $MACHINE = 0 ] && $SUDO ufw allow 8090/tcp >/dev/null
+  [ $MACHINE = 0 ] && $SUDO ufw allow "$PORT/tcp" >/dev/null
   $SUDO ufw allow 17800:17863/udp >/dev/null
-  say "Firewall (ufw): opened$([ $MACHINE = 0 ] && echo ' TCP 8090 and') UDP 17800-17863"
+  say "Firewall (ufw): opened$([ $MACHINE = 0 ] && echo " TCP $PORT and") UDP 17800-17863"
 elif [ $OPEN = 1 ] && command -v firewall-cmd >/dev/null 2>&1; then
-  [ $MACHINE = 0 ] && $SUDO firewall-cmd --permanent --add-port=8090/tcp >/dev/null
+  [ $MACHINE = 0 ] && $SUDO firewall-cmd --permanent --add-port="$PORT/tcp" >/dev/null
   $SUDO firewall-cmd --permanent --add-port=17800-17863/udp >/dev/null && $SUDO firewall-cmd --reload >/dev/null
   say "Firewall (firewalld): opened ports"
 fi
@@ -134,10 +136,10 @@ if [ $MACHINE = 0 ]; then
   CODE=$(node -p "require('./backend/data/config.json').setupCode||''")
   if [ -n "$CODE" ]; then
     say "Now open this link in a browser and pick your admin username and password:"
-    echo "    http://$HOST:8090/admin#setup=$CODE"
+    echo "    http://$HOST:$PORT/admin#setup=$CODE"
     echo "  (from the internet: the same link with your public address. Setup code: $CODE. It works until your account exists, so do it now.)"
-  else echo "Admin page: http://$HOST:8090/admin"; fi
-  [ $OPEN = 1 ] && echo "Players connect their launcher to: $(hostname -I 2>/dev/null | awk '{print $1}'):8090  (from the internet: your public address; pass TCP 8090 and UDP 17800-17863 on to this machine)"
+  else echo "Admin page: http://$HOST:$PORT/admin"; fi
+  [ $OPEN = 1 ] && echo "Players connect their launcher to: $(hostname -I 2>/dev/null | awk '{print $1}'):$PORT  (from the internet: your public address; pass TCP $PORT and UDP 17800-17863 on to this machine)"
 else
   echo "This machine shows up under Server machines on the community's admin page once it has connected."
 fi

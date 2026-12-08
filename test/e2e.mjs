@@ -1,5 +1,6 @@
 // Plays real matches with hidden copies of the game on this PC, on their own backend and server machine (ports 8099 / 17900).
-// usage: node test/e2e.mjs [casual1 casual2 ranked1 ranked2 forfeit stranger]     -nullrhi copies: about 1.5 GB of memory each
+// usage: node test/e2e.mjs [casual1 casual2 ranked1 ranked2 forfeit leave]   leave: waits for the results countdown to send everyone to the menu
+// QL_E2E_SHOW=x,y: the first player's window is shown there.     -nullrhi copies: about 1.5 GB of memory each
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,12 +30,12 @@ async function player(name, queue) {
   await post('/api/look', { character: `timewatch.items.char.${ch}` }, token);
   fs.writeFileSync(path.join(ini, 'Game.ini'), `[/Script/TimeWatch.TWPlayerPreferences]\r\nActiveCharacterSKU=timewatch.items.char.${ch}\r\n`);
   const pid = Number(execFileSync(path.join(out, 'QLStart.exe'), [path.join(out, 'QLClient.dll'), game, `-UserDir=${dir}`, `-BackendURL=${base}/p/${session}`, `-QLUser=${name}`, '-QLPass=x', `-QLLog=${dir}`, `-AUTH_LOGIN=${name}`, '-AUTH_PASSWORD=ql',
-    '-AUTH_TYPE=null', `-port=${7700 + pids.length}`, '-NoSteam', '-NoEAC', '-testing', '-skipfirstuserexperiencesteps=1', '-skiptutorialsontesting=1', '-windowed', '-ResX=640', '-ResY=360', '-WinX=-20000', '-WinY=-20000', '-nosplash', '-unattended', '-QLHidden', `-QLAutoPlay=${queue}`], { encoding: 'utf8', windowsHide: true }).trim());
+    '-AUTH_TYPE=null', `-port=${7700 + pids.length}`, '-NoSteam', '-NoEAC', '-testing', '-skipfirstuserexperiencesteps=1', '-skiptutorialsontesting=1', '-windowed', ...(process.env.QL_E2E_SHOW && !pids.length ? ['-ResX=1280', '-ResY=720', ...process.env.QL_E2E_SHOW.split(',').map((v, i) => `-Win${'XY'[i]}=${v}`)] : ['-ResX=640', '-ResY=360', '-WinX=-20000', '-WinY=-20000', '-QLHidden']), '-nosplash', '-unattended', `-QLAutoPlay=${queue}`], { encoding: 'utf8', windowsHide: true }).trim());
   pids.push(pid);
   return { name, token, pid, log: () => { try { return fs.readFileSync(path.join(dir, 'Saved', 'Logs', 'TimeWatch.log'), 'latin1'); } catch { return ''; } } };
 }
 
-const MODES = { casual1: [2, 1], casual2: [4, 2], ranked1: [2, 4], ranked2: [4, 5], party2: [4, 3], forfeit: [2, 1] };
+const MODES = { casual1: [2, 1], casual2: [4, 2], ranked1: [2, 4], ranked2: [4, 5], party2: [4, 3], forfeit: [2, 1], leave: [2, 1] };
 let bad = 0;
 async function one(mode) {
   const [n, queue] = MODES[mode], ps = [], t0 = Date.now();
@@ -57,6 +58,13 @@ async function one(mode) {
     const me = await post('/api/me', {}, ps[1].token);
     console.log(`${mode}: ${done.mode} ${done.reason}: ${done.players.map((p) => `${p.name} team ${p.team} ${p.won ? 'WON' : 'lost'} ${p.before}->${p.after}`).join(', ')}`);
     console.log(`${mode}: results screen: ${ps.map((p) => (p.log().includes('MatchResultsScreen pushed') ? 'yes' : 'no')).join(' ')}; stats ${JSON.stringify(me.stats)}`);
+    if (mode === 'leave') {
+      const home = (p) => /MatchResultsScreen pushed[\s\S]*LoadMap: \/Game\/MainMenu/.test(p.log());
+      for (let i = 0; i < 80 && !ps.every(home); i++) await sleep(1000);
+      if (!ps.every(home)) bad++;
+      console.log(`${mode}: back at the menu by themselves: ${ps.map((p) => (home(p) ? 'yes' : 'NO')).join(' ')}`);
+      await sleep(15000);
+    }
   } else { bad++; console.log(`${mode}: FAILED (last state ${seen || 'no match'})`); }
   for (const p of ps) kill(p.pid);
   for (let i = 0; i < 100 && (await view()).matches.length; i++) await sleep(1000);

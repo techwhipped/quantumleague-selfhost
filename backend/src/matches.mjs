@@ -313,10 +313,13 @@ export function createMatches(store, rewardTiers, now = Date.now) {
   }
 
   // ---- results ----
-  function endScreen(p) {
-    const bp = p.battlePoints || 0, tier = Math.min(rewardTiers.length - 1, Math.floor(bp / 100));
+  // rewardTrack is what the results screen draws its bar from: it shows "previousTierNumber - 1 -> previousTierNumber", counts points from
+  // previousTierRequiredPoints, and takes tiers[0] as the tier being worked on and tiers[1] as the one after it (none left: the track is finished).
+  // Both the old and the new half of a reply are for the tier the player was on before the match (startPoints).
+  function endScreen(p, startPoints = p.battlePoints || 0) {
+    const bp = p.battlePoints || 0, done = rewardTiers.filter((t) => t.pointsRequired <= startPoints).length;
     return { xp: gameXp(p.xp), coins: p.coins || 0, accessStatus: 1, scoreEntry: { score: leaguePoints(p.stats.rankedElo), level: league(p.stats.rankedElo) }, awardedItems: [], battlePoints: bp,
-      battlePass: { rewardTrackID: 'season1', isPremium: true }, rewardTrack: { currentTierNumber: tier + 1, previousTierNumber: tier, previousTierRequiredPoints: tier * 100, tiers: rewardTiers }, timedRewards: {} };
+      battlePass: { rewardTrackID: 'season1', isPremium: true }, rewardTrack: { currentTierNumber: rewardTiers.filter((t) => t.pointsRequired <= bp).length, previousTierNumber: done + 1, previousTierRequiredPoints: done ? rewardTiers[done - 1].pointsRequired : 0, tiers: rewardTiers.slice(done, done + 2) }, timedRewards: {} };
   }
 
   /** The match server's server-matchresult. The reply holds every player's end screen. */
@@ -342,7 +345,7 @@ export function createMatches(store, rewardTiers, now = Date.now) {
         p.stats[key] = Math.max(0, Math.round(was + 32 * ((won ? 1 : 0) - 1 / (1 + 10 ** ((avg[1 - x.team] - avg[x.team]) / 400)))));
       }
       p.level = levelOf(p);
-      reply[p.userId] = { old, new: endScreen(p) };
+      reply[p.userId] = { old, new: endScreen(p, old.battlePoints) };
       record.push({ name: p.userName, team: x.team, won, before: was, after: p.stats[key], damage: clamp(s.damageTotal, 0, 1e6) });
     }
     store.savePlayers();

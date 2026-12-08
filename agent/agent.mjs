@@ -51,6 +51,17 @@ function writeRoster(s) {
   fs.writeFileSync(f + '.tmp', text); fs.renameSync(f + '.tmp', f);
 }
 
+// The log of the match that used this slot before: the last 10 are kept in data/match-logs.
+function keepLog(file) {
+  try {
+    if (!fs.existsSync(file)) return;
+    const dir = path.join(DATA, 'match-logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(file, path.join(dir, fs.statSync(file).mtime.toISOString().slice(0, 19).replace(/:/g, '-') + '.log'));
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.log')).sort().slice(0, -10)) fs.rmSync(path.join(dir, f), { force: true });
+  } catch (e) { log(`the last match's log was not kept: ${e.message}`); }
+}
+
 async function startMatch(m) {
   let slot = 0;
   while ([...running.values()].some((s) => s.slot === slot)) slot++;
@@ -59,6 +70,7 @@ async function startMatch(m) {
   running.set(m.id, s);
   try {
     fs.mkdirSync(ini, { recursive: true });
+    keepLog(path.join(logs, 'TimeWatch.log'));
     fs.rmSync(logs, { recursive: true, force: true });
     for (const f of ['cmd.txt', 'QLClient.log']) fs.rmSync(path.join(dir, f), { force: true });
     fs.writeFileSync(path.join(ini, 'Engine.ini'), ['[OnlineSubsystem]', 'DefaultPlatformService=Null', '', '[OnlineSubsystemSteam]', 'bEnabled=false', '', '[SystemSettings]', 'SkipCharSelection=1', // the pick comes from the player's launcher (players.txt), not from that screen
@@ -110,9 +122,12 @@ function watch(s) {
   if (here) s.emptySince = 0; else s.emptySince ||= now;
   const age = now - s.since, empty = here ? 0 : now - s.emptySince;
   if (s.state === 'starting' && age > 90000) { startFailed('it did not start in 90 s'); return stopMatch(s, 'it did not start in 90 s'); }
+  if (s.state === 'ready' && L.joined.size && empty > (s.custom ? 60000 : 10000)) return stopMatch(s, 'everybody left before it started');
   if (s.state === 'ready' && !s.custom && age > 120000) return stopMatch(s, 'not everyone came in 2 minutes');
   if (s.state === 'ready' && s.custom && age > 1800000) return stopMatch(s, 'nobody came in 30 minutes');
   if (s.state === 'playing' && (empty > 10000 || age > 3600000)) return stopMatch(s, 'everybody left');
+  // the results screen counts down 60 s; the part of the game that then sends everyone to the menu is not in players' copies
+  if (s.state === 'ended' && here && age > 60000 && !s.sentOut) { s.sentOut = true; fs.writeFileSync(path.join(s.dir, 'cmd.txt'), 'leave 0'); }
   if (s.state === 'ended' && ((empty > 3000 && age > 5000) || age > 90000)) return stopMatch(s, 'match over');
 }
 

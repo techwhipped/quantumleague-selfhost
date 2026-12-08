@@ -31,7 +31,7 @@ It carries `client/out/QLClient.dll` and `QLStart.exe` in its `game` folder, so 
 ## The server kit
 
 ```
-python -I setup/make-kit.py 2026.12.08
+python -I setup/make-kit.py
 ```
 
 Packs `dist/QuantumLeague-SelfHost-Server-<version>.zip` from an explicit file list: backend, agent, `client/out`,

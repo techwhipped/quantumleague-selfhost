@@ -1,8 +1,8 @@
-# Packs the server kit (Windows and Linux in one zip): python -I setup/make-kit.py [version]
+# Packs the server kit (Windows and Linux in one zip): python -I setup/make-kit.py   (version from the launcher's csproj)
 # An explicit file list: no data folders, no logs, no keys, never any game file.
-import os, sys, time, zipfile
+import os, re, sys, time, zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-version = sys.argv[1] if len(sys.argv) > 1 else time.strftime('%Y.%m.%d')
+version = sys.argv[1] if len(sys.argv) > 1 else re.search(r'<Version>([\d.]+)', open(os.path.join(ROOT, 'launcher', 'QuantumLeagueSelfHost.csproj'), encoding='utf8').read())[1]
 FILES = [
     'README.md', 'SELF-HOSTING.md', 'NOT-INCLUDED.md', 'SECURITY.md', 'CREDITS.md', 'LICENSE', 'Install.bat', 'Install-Server.bat', 'Start.bat', 'Stop.bat',
     'setup/install.ps1', 'setup/run.ps1', 'setup/node.ps1', 'setup/runtime.ps1', 'setup/install-linux.sh', 'setup/start.sh', 'setup/stop.sh',

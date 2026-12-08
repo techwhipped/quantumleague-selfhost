@@ -41,7 +41,7 @@ sudo sh setup/install-linux.sh --game /path/to/TimeWatch --open
 
 It installs Node.js, Wine and Xvfb, sets up the backend and the match servers as services (`ql-backend`, `ql-agent`)
 that run at boot, opens the firewall (ufw or firewalld) and prints the address for your players. Logs:
-`journalctl -u ql-agent -f`, `backend/data/backend.log`, `agent/data/agent.log`. Without systemd: `--no-service`,
+`journalctl -u ql-agent -f`, `backend/data/backend.log`, `agent/data/agent.log`, and the last 10 matches in `agent/data/match-logs`. Without systemd: `--no-service`,
 then `sh setup/start.sh` / `sh setup/stop.sh`.
 
 Run either installer again any time to update; your data and settings stay.
@@ -60,7 +60,8 @@ TimeWatch-Win64-Shipping.exe"` (once; the second reads the item list from your o
   - pause server machines;
   - find players, ban them (with a reason they see), or give them a sign-in code;
   - set the news and the links players see in the launcher.
-- Ports: **TCP 8090** (players' launchers and games, server machines).
+- Ports: **TCP 8090** (players' launchers and games, server machines). Another port: `Install.bat -Port 8190`, or
+  `--port 8190` on Linux.
 
 ## 2. Your server machines
 
@@ -130,6 +131,26 @@ Keep nothing personal on that machine, and keep its system updated.
 
 Best is two machines: the backend on one, matches on another (`Install-Server.bat`, or `--machine` on Linux). Then an
 attack on a match doesn't take your accounts and matchmaking down with it.
+
+### Keep your home address private
+
+Playing with friends from your own PC? A private network (a VPN between your PCs) saves you from giving out your home
+address and from opening ports on your router.
+
+1. Everyone installs the same one: **[Tailscale](https://tailscale.com/)** (Windows and Linux) or
+   **[Radmin VPN](https://www.radmin-vpn.com/)** (Windows only).
+2. Put all the PCs on one network. Tailscale: invite your friends, or share only the server's PC with them. Radmin VPN:
+   make a network and give your friends its name and password.
+3. On the server, run the installer and answer **y** to "Should other PCs be able to join?".
+4. Friends type the server's **private network** address in their launcher: Tailscale shows one that starts with `100.`,
+   Radmin VPN one that starts with `26.`. Add `:8090` at the end.
+5. Don't forward any ports on your router. In `agent/data/agent.json`, leave `address` empty: matches then use the same
+   private address.
+
+Anyone on that network can reach the other PCs on it, and could look up their real addresses, because these tools often
+connect PCs directly. Invite only people you trust. For a public server, use a hosting provider.
+
+We haven't tested these two ourselves yet: play a match before you invite everyone.
 
 ### The backend, behind Cloudflare
 

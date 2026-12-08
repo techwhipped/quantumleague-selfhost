@@ -87,21 +87,29 @@ void __fastcall HookedInit(void* self) {
 }
 
 // Avatars are Steam's: without Steam the online service has none and the menu shows white squares. Its GetAvatar (vtable +0x2a8) answers through
-// a TFunction<void(UTexture2D*)>; ours gives it the game's own portrait of the player's athlete (-QLFace=<name>), the way the game itself calls back
+// a TFunction<void(UTexture2D*)>; ours gives it the game's own portrait of the athlete picked in the game (its Game.ini), the way the game itself calls back
 // when it has no user (VA 0x14046eff4).
 constexpr uintptr_t kGetAvatarSlots[] = { 0x142BDAE58, 0x142BDB280 };
 constexpr uintptr_t kGetAvatarFunc = 0x14046EFB0, kStaticLoadObject = 0x140BDF2F0, kTexture2DClass = 0x141FF2C00;
 struct Callback { void(__fastcall* Call)(void* functor, void** texture); void* Pad; uint8_t* Heap; void* Pad2; uint8_t Inline[32]; };
 
 void* Portrait() {
-    static wchar_t face[32] = L"";
-    if (!face[0]) { wcscpy_s(face, L"bjarne"); wchar_t f[32] = L""; ReadArg(L"-QLFace=", f, 32); for (const wchar_t* k : { L"bjarne", L"jackie", L"justin", L"levka", L"toure", L"violet" }) if (_wcsicmp(f, k) == 0) wcscpy_s(face, k); }
+    wchar_t f[32] = L"", face[32] = L"bjarne", dir[MAX_PATH] = L"", file[MAX_PATH];
+    ReadArg(L"-QLFace=", f, 32); ReadArg(L"-QLLog=", dir, MAX_PATH);
+    swprintf_s(file, L"%ls\\Saved\\Config\\WindowsNoEditor\\Game.ini", dir);
+    FILE* ini = nullptr; char line[512], sku[32];
+    if (dir[0] && !_wfopen_s(&ini, file, L"r") && ini) {
+        while (fgets(line, sizeof(line), ini)) if (sscanf_s(line, "ActiveCharacterSKU=timewatch.items.char.%31[a-z0-9_]", sku, 32) == 1) swprintf_s(f, L"%hs", sku);
+        fclose(ini);
+    }
+    if (_wcsicmp(f, L"hel") == 0) wcscpy_s(f, L"levka");   // the game has no picture of Hel (or Axel): it uses Levka's (and Bjarne's) too
+    for (const wchar_t* k : { L"bjarne", L"jackie", L"justin", L"levka", L"toure", L"violet" }) if (_wcsicmp(f, k) == 0) wcscpy_s(face, k);
     wchar_t path[128]; swprintf_s(path, L"/Game/HUD/Assets/Textures/Portraits/%ls.%ls", face, face);
     void* cls = reinterpret_cast<void*(__fastcall*)()>(kTexture2DClass + g_slide)();
     using LoadFn = void*(__fastcall*)(void* cls, void* outer, const wchar_t* name, const wchar_t* file, uint32_t flags, void* sandbox, bool reconcile);
     void* t = reinterpret_cast<LoadFn>(kStaticLoadObject + g_slide)(cls, nullptr, path, nullptr, 0, nullptr, true);
-    static bool told = false;
-    if (!told) { told = true; Log("avatar: %ls -> %p", path, t); }
+    static wchar_t told[32] = L"";
+    if (wcscmp(told, face) != 0) { wcscpy_s(told, face); Log("avatar: %ls -> %p", path, t); }
     return t;
 }
 
@@ -522,7 +530,7 @@ int __fastcall HookedGetPlace(void* mode, uint8_t* controller) {   // ATimeWatch
     return team == -2 ? reinterpret_cast<PlayerNumberFn>(kGetPlace + g_slide)(mode, controller) : place;
 }
 
-// <QLLog>/cmd.txt: "end <winning team>" or "forfeit <team>". Run on the game thread, then deleted.
+// <QLLog>/cmd.txt: "end <winning team>", "forfeit <team>" or "leave 0" (everyone goes to their menu: AGameModeBase::ReturnToMainMenuHost, vtable +0x6D0). Run on the game thread, then deleted.
 // ATimeWatchGameMode::EndGame(EEndGameReason) VA 0x1407ADD80: 1 = MatchComplete (the higher score wins), 2 = Forfeit (team at +0x3F4).
 DWORD g_gameThread = 0;
 HHOOK g_cmdHook = nullptr;
@@ -540,7 +548,13 @@ void RunCommand() {
     if (!world) return;
     auto* mode = *reinterpret_cast<uint8_t**>(world + 0x128);
     auto* state = *reinterpret_cast<uint8_t**>(world + 0x130);
-    constexpr uintptr_t kEndGame = 0x1407ADD80;
+    constexpr uintptr_t kEndGame = 0x1407ADD80, kReturnToMenu = 0x141B4DEC0;
+    if (strcmp(what, "leave") == 0) {
+        if (!mode || (*reinterpret_cast<uintptr_t**>(mode))[0x6D0 / 8] != kReturnToMenu + g_slide) { Log("command leave: no match"); return; }
+        Log("command leave");
+        reinterpret_cast<void(__fastcall*)(void*)>(kReturnToMenu + g_slide)(mode);
+        return;
+    }
     if (!mode || !state || (*reinterpret_cast<uintptr_t**>(mode))[0x920 / 8] != kEndGame + g_slide) { Log("command %hs: no match running", what); return; }
     const bool forfeit = strcmp(what, "forfeit") == 0;
     if (forfeit) *reinterpret_cast<int32_t*>(mode + 0x3F4) = team;

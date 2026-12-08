@@ -1,6 +1,6 @@
 // What the launcher, the server machines and the admin page ask. JSON over HTTP: POST /api/<name>.
 import crypto from 'node:crypto';
-import { checkPassword, hashPassword, keepSetupCode, limiter, newPlayer, sameText } from './store.mjs';
+import { checkPassword, hashPassword, hashToken, keepSetupCode, limiter, newPlayer, sameText } from './store.mjs';
 
 const NAME = /^[A-Za-z0-9_-]{3,16}$/, RESERVED = /^(server|computer|host|admin|qlserver\d*)$/i;
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', cleanCode = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -13,7 +13,8 @@ const MAX_FRIENDS = 200;
 export function createApi(store, matches, game) {
   const tries = limiter(20, 600000), adminTries = limiter(10, 600000), signups = limiter(store.config.signupsPerHour || 5, 3600000);
   const friendTries = limiter(30, 600000);
-  const admins = new Map(); // token -> { until, user }
+  const admins = store.adminSessions; // hashed token -> { until, user }
+  const endAdminSessions = (user, but = '') => { for (const [t, s] of Object.entries(admins)) if (s.user === user && t !== but) delete admins[t]; store.saveAdminSessions(); };
   // Admin accounts: { username, passwordHash }. An install from before 12-07 had one password and no name: it becomes "admin".
   const ADMIN_NAME = /^[A-Za-z0-9_.-]{3,32}$/;
   if (!Array.isArray(store.config.admins)) {
@@ -24,7 +25,8 @@ export function createApi(store, matches, game) {
   const adminByName = (n) => store.config.admins.find((a) => a.username.toLowerCase() === String(n || '').toLowerCase());
   function adminSession(username) {
     const t = crypto.randomBytes(24).toString('base64url');
-    admins.set(t, { until: Date.now() + 12 * 3600000, user: username });
+    admins[hashToken(t)] = { until: Date.now() + 12 * 3600000, user: username };
+    store.saveAdminSessions();
     return { body: { token: t, username } };
   }
   const badAdmin = (u, p) => !ADMIN_NAME.test(u || '') ? 'Usernames are 3 to 32 letters, numbers, . - or _.' : (typeof p !== 'string' || p.length < 10 || p.length > 200) ? 'The password needs at least 10 characters.' : '';
@@ -202,8 +204,8 @@ export function createApi(store, matches, game) {
       a.username = username;
       if (password) a.passwordHash = hashPassword(password);
       store.saveConfig(); store.log(`admin ${old}: account changed${old !== username ? ` (now ${username})` : ''}${password ? ', new password' : ''}`);
-      for (const [t, s] of admins) if (s.user === old && t !== c.token) admins.delete(t);
-      admins.get(c.token).user = username;
+      endAdminSessions(old, hashToken(c.token));
+      admins[hashToken(c.token)].user = username;
       return { body: { ok: true, username } };
     },
     'add-admin'(b, c) {
@@ -219,7 +221,7 @@ export function createApi(store, matches, game) {
       if (!a) return no('No such admin.');
       if (a.username === c.admin) return no('You cannot remove yourself.');
       store.config.admins = store.config.admins.filter((x) => x !== a);
-      for (const [t, s] of admins) if (s.user === a.username) admins.delete(t);
+      endAdminSessions(a.username);
       store.saveConfig(); store.log(`admin ${c.admin} removed admin ${a.username}`);
       return ok;
     },
@@ -251,7 +253,7 @@ export function createApi(store, matches, game) {
       return adminSession(a.username);
     }
     if (area === 'admin') {
-      const s = admins.get(ctx.token);
+      const s = own(admins, hashToken(ctx.token));
       if (!s || s.until < Date.now() || !adminByName(s.user)) return no('Sign in again.', 401);
       ctx.admin = s.user;
       return own(admin, what)?.(body, ctx) ?? no('?', 404);

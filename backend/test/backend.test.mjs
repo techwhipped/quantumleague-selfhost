@@ -269,3 +269,34 @@ test('the log of a match server: who joined, who left', async () => {
     'TemporalFlux: Flux capacitor changed state to START', 'Logout() Logout for controller FluxPlayerControllerBP_C_1']) takeLine(l, x);
   assert.deepEqual([...l.joined], ['Anna', 'Carl']); assert.deepEqual([...l.left], ['Anna']); assert.equal(l.started, true);
 });
+
+test('the results screen gets the tier being worked on and the next one', async () => {
+  const { createMatches } = await import('../src/matches.mjs');
+  const tiers = Array.from({ length: 3 }, (_, i) => ({ pointsRequired: (i + 1) * 100, rewards: [] }));
+  const store = { log() {}, savePlayers() {}, saveHistory() {}, history: [], players: {} };
+  const m = createMatches(store, tiers);
+  const play = (points) => {
+    store.players.a = { userId: 'a', userName: 'Anna', battlePoints: points, stats: { casualElo: 1000, rankedElo: 1000 } };
+    return m.result({ id: 'x', players: [{ userId: 'a', team: 0 }], size: 1 }, { matchresult: { winnerTeam: [{ userId: 'a' }] } }).a.new.rewardTrack;
+  };
+  assert.deepEqual(play(0), { currentTierNumber: 0, previousTierNumber: 1, previousTierRequiredPoints: 0, tiers: tiers.slice(0, 2) }, 'the game shows 0 -> 1');
+  assert.deepEqual(play(190), { currentTierNumber: 2, previousTierNumber: 2, previousTierRequiredPoints: 100, tiers: tiers.slice(1, 3) }, 'reaching tier 2: still drawn from where it began');
+  assert.equal(play(250).tiers.length, 1);
+  assert.deepEqual(play(300).tiers, [], 'nothing left');
+});
+
+test('an admin stays signed in when the backend restarts', async () => {
+  const dir = dataDir();
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ admins: [{ username: 'boss', passwordHash: hashPassword('admin-pass-1') }], agentKey: 'k' }));
+  const run = async (use) => {
+    const b = createServer({ dir });
+    await new Promise((d) => b.server.listen(0, '127.0.0.1', d));
+    const post = async (p, body, token = '') => { const r = await fetch(`http://127.0.0.1:${b.server.address().port}/api/admin/${p}`, { method: 'POST', body: JSON.stringify(body), headers: { Authorization: `Bearer ${token}` } }); return { status: r.status, ...(await r.json()) }; };
+    try { return await use(post); } finally { b.server.closeAllConnections(); await new Promise((d) => b.server.close(d)); }
+  };
+  const { token } = await run((post) => post('login', { username: 'boss', password: 'admin-pass-1' }));
+  assert.ok(!fs.readFileSync(path.join(dir, 'admin-sessions.json'), 'utf8').includes(token), 'kept hashed');
+  assert.equal((await run((post) => post('accounts', {}, token))).me, 'boss');
+  assert.equal((await run((post) => post('accounts', {}, 'made-up'))).status, 401);
+  assert.equal((await run((post) => post('accounts', {}, 'constructor'))).status, 401);
+});

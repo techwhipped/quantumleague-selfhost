@@ -55,7 +55,7 @@ You need your own copy of Quantum League (game build 6540531). Get the downloads
 1. Download **`QuantumLeague-SelfHost-Server-*.zip`** and unpack it to a simple folder, like `C:\QuantumLeague`.
 2. Double-click **`Install.bat`**. It finds your game, gets anything that's missing, and asks:
    - a name for your community;
-   - whether other PCs may join (**n** to try it on one PC, **y** for friends);
+   - whether other PCs may join: **y** if anyone else will play on it (on your PC or a VPS), **n** to try it on this PC alone;
    - whether to start with Windows.
 3. Double-click **`Start.bat`**.
 4. Open `http://127.0.0.1:8090/admin` and make your admin account. Do it right away.
@@ -74,9 +74,23 @@ sudo sh setup/install-linux.sh --game /path/to/TimeWatch --open
 
 Open the link it shows at the end and make your admin account. The full guide is [`SELF-HOSTING.md`](SELF-HOSTING.md).
 
+## Keep your home address private
+
+Hosting at home normally means giving players your home internet address (your IP). You don't have to:
+
+| | Good for | What it does |
+|---|---|---|
+| **[Tailscale](https://tailscale.com/) or [Radmin VPN](https://www.radmin-vpn.com/)** | Friends you trust | Puts you all on one private network. You give out its address instead of yours, and open no ports on your router. Radmin VPN is Windows only. |
+| **A hosting provider** (a rented server or VPS) | A public server | The server isn't in your home at all, so players only ever see the provider's address. |
+
+A private network keeps your address away from strangers, but not completely from the people you invite: it often connects
+PCs directly, so someone in it could still look yours up. For people you don't know, rent a server.
+
+How to set it up: [**Keep your home address private**](SELF-HOSTING.md#keep-your-home-address-private).
+
 ## Before you go public
 
-Friends on your own network are fine as it is. Before you post your address anywhere:
+Friends on your own network, or on a private one, are fine as it is. Before you post your address anywhere:
 
 - [ ] **Don't host a public server on your home PC.** Players can see the address of the machine their match runs on.
 - [ ] **Put the backend behind Cloudflare.** It adds HTTPS and hides the backend's address.
@@ -93,7 +107,7 @@ from it may include them.
 ## Tests
 
     node --test backend/test/backend.test.mjs        # backend: matchmaking, parties, rooms, accounts, bans, admins
-    node test/e2e.mjs [casual1 casual2 ranked1 ranked2 party2 forfeit]   # real matches, hidden game copies (Windows)
+    node test/e2e.mjs [casual1 casual2 ranked1 ranked2 party2 forfeit leave]   # real matches, hidden game copies (Windows)
 
 ## Honest limits
 

@@ -30,4 +30,7 @@ if (@(Get-Mine).Count -lt $(if (Test-Path "$root\MACHINE-ONLY.txt") { 1 } else {
     foreach ($f in 'backend\data\backend.log', 'agent\data\agent.log') { if (Test-Path "$root\$f") { Get-Content "$root\$f" -Tail 3 } }
     exit 1
 }
-Write-Host 'Running. Admin page: http://127.0.0.1:8090/admin' -ForegroundColor Green
+if (Test-Path "$root\MACHINE-ONLY.txt") { Write-Host 'Running.' -ForegroundColor Green; exit 0 }
+$port = ([IO.File]::ReadAllText("$root\backend\data\config.json") | ConvertFrom-Json).port
+if (-not $port) { $port = 8090 }
+Write-Host "Running. Admin page: http://127.0.0.1:$port/admin" -ForegroundColor Green

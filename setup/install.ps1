@@ -1,10 +1,11 @@
 # Sets up Quantum League Self-Host on this PC (run by Install.bat).
 #   -Name "My League"   the community's name                 -Open   let other PCs in (asks for administrator rights once, for the firewall)
+#   -Port <number>      the backend's port (default: 8090, or the one you set before)
 #   -Machine            only a server machine, for a community on another PC: -Backend http://its.address:8090 -Key <its key>
 #   -Address <ip>       what players connect to for matches on this PC (default: where they reach the backend / where this PC calls from)
 #   -AtBoot             start at boot, before anyone signs in (a server PC): a scheduled task as SYSTEM
 #   -Game <exe>  -Capacity <matches at the same time>  -Quiet
-param([string]$Name, [switch]$Open, [switch]$Machine, [string]$Backend, [string]$Key, [string]$Game, [int]$Capacity, [string]$Address, [switch]$AtBoot, [switch]$Quiet, [switch]$Firewall, [switch]$Boot, [switch]$Parts, [switch]$MachineOnly)
+param([string]$Name, [switch]$Open, [switch]$Machine, [string]$Backend, [string]$Key, [string]$Game, [int]$Capacity, [int]$Port, [string]$Address, [switch]$AtBoot, [switch]$Quiet, [switch]$Firewall, [switch]$Boot, [switch]$Parts, [switch]$MachineOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $exe = 'TimeWatch\TimeWatch\Binaries\Win64\TimeWatch-Win64-Shipping.exe'
@@ -13,7 +14,7 @@ if ($Firewall -or $Boot -or $Parts) {   # the part that needs administrator righ
     if ($Parts) { . "$PSScriptRoot\runtime.ps1"; try { Install-Parts } catch { } }   # checked again afterwards
     if ($Firewall) {
         Get-NetFirewallRule -DisplayName 'Quantum League Self-Host*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-        if (-not $MachineOnly) { New-NetFirewallRule -DisplayName 'Quantum League Self-Host (backend)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8090 | Out-Null }
+        if (-not $MachineOnly) { New-NetFirewallRule -DisplayName 'Quantum League Self-Host (backend)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort $(if ($Port) { $Port } else { 8090 }) | Out-Null }
         New-NetFirewallRule -DisplayName 'Quantum League Self-Host (matches)' -Direction Inbound -Action Allow -Protocol UDP -LocalPort 17800-17863 | Out-Null
     }
     if ($Boot) {
@@ -63,12 +64,13 @@ if (-not $Machine) {
     $old = if (Test-Path $configFile) { [IO.File]::ReadAllText($configFile) | ConvertFrom-Json } else { $null }
     if (-not $Name) { $Name = if ($old) { $old.name } elseif ($Quiet) { 'Quantum League' } else { (Read-Host 'Name of your community (Enter for "Quantum League")').Trim() }; if (-not $Name) { $Name = 'Quantum League' } }
     if (-not $Open -and -not ($old -and $old.bind -eq '0.0.0.0')) { $Open = Yes 'Should other PCs be able to join? (No: only this PC)' } elseif ($old -and $old.bind -eq '0.0.0.0') { $Open = $true }
-    & $node "$root\backend\setup.mjs" --name $Name --bind $(if ($Open) { '0.0.0.0' } else { '127.0.0.1' }) | ForEach-Object { Say $_ Yellow }
+    if (-not $Port) { $Port = if ($old -and $old.port) { $old.port } else { 8090 } }
+    & $node "$root\backend\setup.mjs" --name $Name --port $Port --bind $(if ($Open) { '0.0.0.0' } else { '127.0.0.1' }) | ForEach-Object { Say $_ Yellow }
     $code = $LASTEXITCODE
     if ($code) { Stop-Here 'The backend could not be set up.' }
     & $node "$root\backend\make-catalog.mjs" $Game | ForEach-Object { Say $_ }
     if ($LASTEXITCODE) { Stop-Here 'Use your own, complete copy of the game (build 6540531).' }
-    $made = [IO.File]::ReadAllText($configFile) | ConvertFrom-Json; $Key = $made.agentKey; $Backend = 'http://127.0.0.1:8090'
+    $made = [IO.File]::ReadAllText($configFile) | ConvertFrom-Json; $Key = $made.agentKey; $Backend = "http://127.0.0.1:$Port"
 } else {
     if (-not $Backend) { $Backend = (Read-Host 'The community''s address (like http://203.0.113.10:8090)').Trim().TrimEnd('/') }
     if (-not $Key) { $Key = (Read-Host 'Its server machine key (admin page, Server machines)').Trim() }
@@ -100,7 +102,7 @@ $startLink = -not $AtBoot -and (Yes 'Start it when you sign in to Windows?')
 $lacking = Get-MissingParts
 $elevate = @()
 if ($lacking.Count) { $elevate += '-Parts'; Say "This PC is missing Windows parts the game needs ($($lacking -join ', ')). They come from Microsoft; this can take a few minutes." }
-if ($Open) { $elevate += '-Firewall' }
+if ($Open) { $elevate += '-Firewall'; if ($Port) { $elevate += '-Port', "$Port" } }
 if ($AtBoot) { $elevate += '-Boot' }
 if ($Machine) { $elevate += '-MachineOnly' }
 if ($elevate.Count -gt 1 -or ($elevate.Count -eq 1 -and $elevate[0] -ne '-MachineOnly')) {
@@ -120,17 +122,17 @@ Say ''
 Say 'Done. Start.bat starts it, Stop.bat stops it.' Green
 if ($Machine) { Say 'This PC shows up under Server machines on the community''s admin page once it has connected.' }
 if (-not $Machine) {
-    Say 'Admin page: http://127.0.0.1:8090/admin'
+    Say "Admin page: http://127.0.0.1:$Port/admin"
     if ($made.setupCode) {
         Say 'The first time you open it, pick your own admin username and password.' Cyan
-        if ($Open) { $at = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4Address.IPAddress; if (-not $at) { $at = 'THIS-PC' }; Say "From another PC, use this link instead: http://${at}:8090/admin#setup=$($made.setupCode)"; Say 'It works until your account exists, so do it now.' }
+        if ($Open) { $at = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1).IPv4Address.IPAddress; if (-not $at) { $at = 'THIS-PC' }; Say "From another PC, use this link instead: http://${at}:$Port/admin#setup=$($made.setupCode)"; Say 'It works until your account exists, so do it now.' }
     }
     if ($Open) {
         $lan = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1
-        if ($lan) { $ip = $lan.IPv4Address[0].IPAddress; Say "Players on your own network connect to: ${ip}:8090" }
+        if ($lan) { $ip = $lan.IPv4Address[0].IPAddress; Say "Players on your own network connect to: ${ip}:$Port" }
         # Windows' own firewall is set above; another one (ESET, Norton...) is not ours to change
         try { $fw = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName FirewallProduct -ErrorAction Stop | ForEach-Object displayName | Select-Object -Unique) } catch { $fw = @() }
-        if ($fw.Count) { Say "This PC also has $($fw -join ', '). Allow incoming TCP 8090 and UDP 17800-17863 there too, or nobody else can connect." Yellow }
-        Say 'Players elsewhere need your router to pass TCP 8090 and UDP 17800-17863 on to this PC.'
+        if ($fw.Count) { Say "This PC also has $($fw -join ', '). Allow incoming TCP $Port and UDP 17800-17863 there too, or nobody else can connect." Yellow }
+        Say "Players elsewhere need your router to pass TCP $Port and UDP 17800-17863 on to this PC."
     }
 }

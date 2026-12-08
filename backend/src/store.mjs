@@ -1,4 +1,4 @@
-// What the backend keeps on disk: data/config.json, players.json, sessions.json, history.json. Written to a temporary file first, so a
+// What the backend keeps on disk: data/config.json, players.json, sessions.json, admin-sessions.json, history.json. Written to a temporary file first, so a
 // power cut never leaves half a file.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,12 +19,14 @@ export function openStore(dir) {
     config: { name: 'Quantum League', registration: true, news: '', ...read('config.json', {}) },
     players: read('players.json', {}),
     sessions: read('sessions.json', {}), // hashed token -> { userId, kind: 'launcher' | 'game', at }
+    adminSessions: read('admin-sessions.json', {}), // hashed token -> { until, user }
     history: read('history.json', []),
     saveConfig: () => write('config.json', s.config),
     savePlayers: () => later('players.json', () => s.players),
     saveSessions: () => later('sessions.json', () => s.sessions),
+    saveAdminSessions: () => later('admin-sessions.json', () => s.adminSessions),
     saveHistory: () => later('history.json', () => s.history),
-    flush: () => { for (const t of pending.values()) clearTimeout(t); pending.clear(); write('players.json', s.players); write('sessions.json', s.sessions); write('history.json', s.history); },
+    flush: () => { for (const t of pending.values()) clearTimeout(t); pending.clear(); write('players.json', s.players); write('sessions.json', s.sessions); write('admin-sessions.json', s.adminSessions); write('history.json', s.history); },
     log: (line) => {
       const text = `[${new Date().toISOString()}] ${line}`;
       if (!process.env.QL_QUIET) console.log(text);
@@ -50,6 +52,7 @@ export function openStore(dir) {
     dropSessions(userId, kind = '') { for (const [t, x] of Object.entries(s.sessions)) if (x.userId === userId && (!kind || x.kind === kind)) delete s.sessions[t]; s.saveSessions(); },
   };
   for (const [t, x] of Object.entries(s.sessions)) if (x.kind === 'game' && Date.now() - x.at > SESSION_DAYS * 86400000) delete s.sessions[t];
+  for (const [t, x] of Object.entries(s.adminSessions)) if (!(x.until > Date.now())) delete s.adminSessions[t];
   // players have no passwords (they did in the first version): nothing of them is kept
   for (const p of Object.values(s.players)) if ('passwordHash' in p) { delete p.passwordHash; s.savePlayers(); }
   if (!s.config.agentKey) { s.config.agentKey = crypto.randomBytes(24).toString('base64url'); s.saveConfig(); }
