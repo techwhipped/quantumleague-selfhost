@@ -127,13 +127,36 @@ Friends on your own network, or on a private one, are fine as it is. Before you 
 - [ ] **Don't host a public server on your home PC.** Players can see the address of the machine their match runs on.
 - [ ] **Hosting at home for friends? Use [Tailscale](https://tailscale.com/) or [Radmin VPN](https://www.radmin-vpn.com/)** instead of
       giving out your home address. For a public server, use a hosting provider.
-- [ ] **Put the backend behind Cloudflare.** It adds HTTPS and hides the backend's address.
+- [ ] **Put HTTPS in front of the backend** (Cloudflare, Caddy or nginx) and turn plain HTTP off for other PCs
+      (`"remoteHttp": "deny"`). Cloudflare also hides the backend's address.
 - [ ] **Put match servers behind game DDoS protection,** like X4B. Cloudflare's normal proxy does **not** cover matches.
 - [ ] **Close every port you don't need.**
-- [ ] **Use a long admin password,** and put a second lock on the admin page.
+- [ ] **Use a long admin password,** and put a second lock on the admin page (`adminNetworks`, or Cloudflare Access).
+- [ ] **Give each server machine its own credential,** then switch the old shared key off.
 - [ ] **Back up `backend/data`.**
 
-How to do each one: [**Before you go public**](SELF-HOSTING.md#6-before-you-go-public).
+How to do each one: [**Before you go public**](SELF-HOSTING.md#6-before-you-go-public) and
+[**SECURITY-DEPLOYMENT.md**](SECURITY-DEPLOYMENT.md).
+
+## Security
+
+A security review in December 2026 led to these changes. Everything is covered by tests.
+
+| Area | What changed |
+|---|---|
+| **HTTPS** | The backend can serve HTTPS itself or sit behind Cloudflare, Caddy or nginx. `remoteHttp` decides who may still use plain HTTP: `allow`, `private` (home and VPN networks) or `deny`. Tested with real games: a full match ran with the backend on HTTPS only. |
+| **Proxies** | `X-Forwarded-For` and `X-Forwarded-Proto` count only from the proxies listed in `trustedProxies`, so players can't fake their address or claim HTTPS. |
+| **Server machines** | Each has its own credential, enrolled with a one-time code from the admin page. The backend keeps only a hash. A machine can be removed at once, and closes its matches. Machines on the old shared key move over by themselves; then switch the key off. New installs have no shared key. |
+| **What machines report** | Addresses, ports, match states and player lists are checked, and a machine can only touch its own matches. |
+| **Sign-ins** | *Sign out* in the launcher and on the admin page now ends the sign-in on the server, not only on the PC. Launcher sign-ins end after 180 days unused (`launcherIdleDays`). Sign-in codes stay single-use for 30 minutes. |
+| **Rate limits** | Code guessing is also limited across all addresses together, and admin logins per account. Memory use is bounded. |
+| **Admin page** | Can be limited to your own networks (`adminNetworks`). Has a Content-Security-Policy that lets only its own script run, plus Referrer-Policy. |
+| **Launcher** | Falls back to plain HTTP by itself only for this PC and home or VPN addresses, and never follows redirects. Certificates are always checked. |
+| **Installers** | Linux checks Node.js against nodejs.org's checksum instead of running a downloaded setup script, and its services run with fewer rights. On Windows, start at boot locks the folder to administrators, and failures are reported. Both refuse plain HTTP to an internet backend unless you allow it. |
+| **Releases** | `setup/release-manifest.py` writes `SHA256SUMS` and a manifest (commit, tools, packages). CI runs the tests with read-only rights. |
+
+Hosts: read [SECURITY-DEPLOYMENT.md](SECURITY-DEPLOYMENT.md), which also explains moving from the shared key. Report a
+problem privately: [SECURITY.md](SECURITY.md).
 
 You need your **own copy of the game**. No game files are in this repository or in any release, and nothing built
 from it may include them.
@@ -141,7 +164,9 @@ from it may include them.
 ## Tests
 
     node --test backend/test/backend.test.mjs        # backend: matchmaking, parties, rooms, accounts, bans, admins
+    node --test backend/test/security.test.mjs       # https, proxies, server machine credentials, sign-out, limits, admin page
     node test/e2e.mjs [casual1 casual2 ranked1 ranked2 party2 forfeit leave]   # real matches, hidden game copies (Windows)
+    # through https: QL_E2E_URL=https://<address of a tunnel to 127.0.0.1:8099> node test/e2e.mjs casual1
 
 ## Honest limits
 
