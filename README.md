@@ -10,6 +10,12 @@ machines that run matches (Windows or Linux), the game mod (`QLClient.dll`) and 
 > **Status: early.** Everything listed below works and has been played, but it is new: expect rough edges, and please
 > report them under Issues.
 
+## Watch it
+
+[![Quantum League Is Back: Play With Friends Again (custom matches, 2v2, ranked and the full setup)](https://img.youtube.com/vi/RjgmKQgmhB8/maxresdefault.jpg)](https://www.youtube.com/watch?v=RjgmKQgmhB8)
+
+From a fresh install to custom matches, 2v2 and Ranked: [watch on YouTube](https://www.youtube.com/watch?v=RjgmKQgmhB8).
+
 ## Just want to play?
 
 Download the launcher from [Releases](https://github.com/techwhipped/quantumleague-selfhost/releases/latest): `QuantumLeague-Revival-<version>.zip` (Windows) or `QuantumLeague-Revival-<version>-linux.tar.gz` (Linux). Unpack it, start **QuantumLeague-Revival**, type the address of a community (yours or someone else's) and press **PLAY**. Nothing else to set up: it finds your Steam copy of Quantum League by itself, or asks once where the game is.
