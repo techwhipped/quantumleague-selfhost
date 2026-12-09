@@ -1,6 +1,8 @@
 // Plays real matches with hidden copies of the game on this PC, on their own backend and server machine (ports 8099 / 17900).
 // usage: node test/e2e.mjs [casual1 casual2 ranked1 ranked2 forfeit leave]   leave: waits for the results countdown to send everyone to the menu
 // QL_E2E_SHOW=x,y: the first player's window is shown there.     -nullrhi copies: about 1.5 GB of memory each
+// QL_E2E_GAME: the game's exe (default: Steam's).   QL_E2E_URL=https://...: the games, the server machine and this test reach the backend there
+// (a tunnel in front of it); the backend then takes plain HTTP from this PC only, and believes the tunnel on this PC.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,11 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { hashPassword } from '../backend/src/store.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), out = path.join(root, 'client', 'out');
-const base = 'http://127.0.0.1:8099', game = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\TimeWatch\\TimeWatch\\Binaries\\Win64\\TimeWatch-Win64-Shipping.exe';
+const viaUrl = process.env.QL_E2E_URL || '', base = viaUrl || 'http://127.0.0.1:8099';
+const game = process.env.QL_E2E_GAME || 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\TimeWatch\\TimeWatch\\Binaries\\Win64\\TimeWatch-Win64-Shipping.exe';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ql-e2e-')), play = path.join(process.env.ProgramData, 'QuantumLeague-SelfHost', 'e2e');
 fs.mkdirSync(path.join(tmp, 'b')); fs.mkdirSync(path.join(tmp, 'a'));
-fs.writeFileSync(path.join(tmp, 'b', 'config.json'), JSON.stringify({ name: 'E2E', admins: [{ username: 'e2e', passwordHash: hashPassword('admin-pass-1') }], agentKey: 'e2e', port: 8099, signupsPerHour: 100 }));
-fs.writeFileSync(path.join(tmp, 'a', 'agent.json'), JSON.stringify({ backend: base, key: 'e2e', firstPort: 17900, capacity: 2, game, profiles: path.join(play, 'servers') }));
+fs.writeFileSync(path.join(tmp, 'b', 'config.json'), JSON.stringify({ name: 'E2E', admins: [{ username: 'e2e', passwordHash: hashPassword('admin-pass-1') }], agentKey: 'e2e', port: 8099, signupsPerHour: 100,
+  ...(viaUrl ? { remoteHttp: 'deny', trustedProxies: ['127.0.0.1', '::1'] } : {}) }));
+fs.writeFileSync(path.join(tmp, 'a', 'agent.json'), JSON.stringify({ backend: base, key: 'e2e', ...(viaUrl ? { address: '127.0.0.1' } : {}), firstPort: 17900, capacity: 2, game, profiles: path.join(play, 'servers') }));
 const kids = [], pids = [];
 const start = (file, env) => { const p = spawn(process.execPath, [path.join(root, file)], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); for (const s of [p.stdout, p.stderr]) s.on('data', (d) => process.stdout.write(String(d).replace(/^/gm, '   ').trimEnd() + '\n')); kids.push(p); };
 const sleep = (ms) => new Promise((d) => setTimeout(d, ms));

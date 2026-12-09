@@ -76,10 +76,13 @@ Certificates are always checked. An invalid one is refused, and the launcher doe
 Only `ql.json`, the address check the launcher uses to find a community, answers anyone. Signing in, the admin page,
 games and match servers all follow this rule.
 
-> **Not tested yet:** whether the original game can reach a community over https. Each player's game and each match
-> server talk to the backend themselves, using the address the launcher gives them. Test a full match before you set
-> `"deny"` for players on the internet. If games can't use https, keep `"private"` and give remote players a VPN such
-> as Tailscale.
+> **Tested:** the game reaches a community over https. On 12-08, players' games and a match server played a full match
+> through a Cloudflare Tunnel, with the backend set to `"deny"`. The certificate must be a real one (Cloudflare, Let's
+> Encrypt, Caddy): a self-made certificate is refused. Play one match through your own https address before you set
+> `"deny"`.
+>
+> To test it without a domain, run `cloudflared tunnel --url http://127.0.0.1:8099` and use the address it prints as
+> `QL_E2E_URL` in `node test/e2e.mjs casual1` (see the top of that file). The address is public while it runs.
 
 ## 3. Trusted proxies
 
