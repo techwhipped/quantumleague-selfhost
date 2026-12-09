@@ -1,12 +1,13 @@
 # Writes dist/SHA256SUMS and dist/release-manifest.json for every release file in dist/ (after make-kit.py and make-launcher.py):
-#   python -I setup/release-manifest.py
+#   python -I setup/release-manifest.py [version]   (default: the launcher's csproj version)
 # The manifest lists each file's SHA-256, size, the source commit it was built from, and the build tools used (an inventory, not a full SBOM).
 # Signing it is a separate step with the maintainer's own key (see SECURITY-DEPLOYMENT.md, "Release files"); no key is ever kept here.
 # A checksum shows a file arrived unchanged. It does not show the file is safe, or that it was built from this source.
 import hashlib, json, os, re, subprocess, sys, time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(ROOT, 'dist')
-names = sorted(f for f in os.listdir(DIST) if re.match(r'QuantumLeague-(SelfHost-Server|Revival)-[\d.]+.*\.(zip|tar\.gz)$', f))
+version = sys.argv[1] if len(sys.argv) > 1 else re.search(r'<Version>([\d.]+)', open(os.path.join(ROOT, 'launcher', 'QuantumLeagueSelfHost.csproj'), encoding='utf8').read())[1]
+names = sorted(f for f in os.listdir(DIST) if re.match(rf'QuantumLeague-(SelfHost-Server|Revival)-{re.escape(version)}(-linux)?\.(zip|tar\.gz)$', f))
 if not names: sys.exit('no release files in dist/')
 
 def sha(path):
