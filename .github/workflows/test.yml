@@ -7,7 +7,17 @@ on:
 permissions:
   contents: read
 jobs:
+  policy:
+    name: Workflow rules and contributor check tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
+        with: { persist-credentials: false }
+      - run: node .github/scripts/lint-workflows.mjs .github/workflows
+      - run: node --test .github/scripts/contributor-policy.test.mjs
   backend:
+    name: Backend tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -17,6 +27,7 @@ jobs:
       - run: node --test backend/test/backend.test.mjs backend/test/security.test.mjs
       - run: sh -n setup/install-linux.sh && sh -n setup/start.sh && sh -n setup/stop.sh
   launcher:
+    name: Launcher build
     runs-on: windows-2022
     timeout-minutes: 20
     steps:

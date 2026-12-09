@@ -27,5 +27,6 @@
 - [ ] Builds clean (`client\build.bat`; `dotnet build launcher -c Release`)
 - [ ] A real match was played with the change (match server, launcher or QLClient.dll changes)
 - [ ] I compiled and ran this myself - no unchecked AI output
+- [ ] Every commit is signed and shows **Verified** on GitHub ([CONTRIBUTING.md](https://github.com/techwhipped/quantumleague-selfhost/blob/master/CONTRIBUTING.md#signing-your-commits))
 - [ ] No secrets, keys, game files, build output or local data (backend/data, agent/data, logs) in this pull request
 - [ ] Docs updated if behaviour or setup changed

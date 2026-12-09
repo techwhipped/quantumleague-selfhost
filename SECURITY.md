@@ -19,6 +19,23 @@ or message a maintainer directly and say you have a security report.
 Include what it affects (backend, server machine, launcher, QLClient.dll), how to reproduce it, and what someone could do
 with it. We answer within a few days.
 
+## How this repository protects its code
+
+- **Merging needs a verified contributor.** Anyone can open a pull request, but it can only be merged when its author
+  is on the approved list (by GitHub account ID, not username), every commit carries a signature GitHub verified,
+  and every commit was written by an approved account. The **Contributor verified** check tests this on every pull
+  request. Details: [CONTRIBUTING.md](CONTRIBUTING.md#contributor-verification).
+- **The owner approves sensitive changes:** backend, launcher, native code, agent, installers, dependencies, tests and
+  workflows ([CODEOWNERS](.github/CODEOWNERS)). A new push cancels earlier approvals.
+- **Checks before merging:** tests and builds, CodeQL code scanning and dependency review must pass.
+- **Pull requests can't reach secrets or write access.** Workflows run with a read-only token, actions are pinned to
+  exact commits, and the repository holds no Actions secrets. The contributor check never runs a pull request's
+  code. Releases are built and published by the owner, never by a workflow.
+- **Nothing is merged automatically.**
+
+The settings behind this are listed in [.github/REPOSITORY-SETTINGS.md](.github/REPOSITORY-SETTINGS.md). None of it
+affects downloading, building or hosting the project.
+
 ## For hosts
 
 - Your admin page is as safe as your admin passwords: use long ones, one per admin.

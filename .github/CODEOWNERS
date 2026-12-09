@@ -1,0 +1,43 @@
+# Code owners: a pull request that changes any of these paths needs the owner's approval before it can be merged
+# (the ruleset in .github/rulesets/ turns on "Require review from Code Owners"). Later lines win over earlier ones.
+# See CONTRIBUTING.md and .github/REPOSITORY-SETTINGS.md.
+
+# Everything else: the owner reviews too.
+*                               @techwhipped
+
+# Backend: accounts, sessions, admin page, matchmaking
+/backend/                       @techwhipped
+
+# Launcher (C#) and what it bundles
+/launcher/                      @techwhipped
+
+# Native code: QLClient.dll and QLStart.exe
+/client/                        @techwhipped
+
+# Server-machine agent
+/agent/                         @techwhipped
+
+# Installers, start/stop scripts, release and kit builders
+/setup/                         @techwhipped
+/*.bat                          @techwhipped
+/dist/                          @techwhipped
+
+# Dependencies: project files and lock files wherever they are
+*.csproj                        @techwhipped
+*.sln                           @techwhipped
+package.json                    @techwhipped
+package-lock.json               @techwhipped
+packages.lock.json              @techwhipped
+Directory.Packages.props        @techwhipped
+NuGet.config                    @techwhipped
+
+# Tests (a weakened test can hide a bug)
+/test/                          @techwhipped
+
+# GitHub workflows, this file, the contributor list and the checks themselves
+/.github/                       @techwhipped
+
+# Security policy and contributor rules
+/SECURITY.md                    @techwhipped
+/SECURITY-DEPLOYMENT.md         @techwhipped
+/CONTRIBUTING.md                @techwhipped

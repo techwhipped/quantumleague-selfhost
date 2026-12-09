@@ -181,6 +181,12 @@ from it may include them.
 - Weapon skins in matches are the defaults; characters and character skins are the player's own.
 - Only game build 6540531 (1.1965.99641) works.
 
+## Contributing
+
+Anyone can open an issue or pull request. Merging needs an approved contributor (by GitHub account ID), signed
+commits that show **Verified**, passing checks and the owner's review. Nothing is merged automatically. See
+[CONTRIBUTING.md](CONTRIBUTING.md). Using, building and hosting the project need none of this.
+
 ## License
 
 GPL-3.0 (see [`LICENSE`](LICENSE)). Keep [`CREDITS.md`](CREDITS.md) when you fork and add your own names to it.
