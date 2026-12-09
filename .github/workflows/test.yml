@@ -22,6 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { persist-credentials: false }
+      # QLClient.dll and QLStart.exe are built by client/build.bat and never committed: empty stand-ins let the launcher compile here
+      - shell: pwsh
+        run: New-Item -ItemType Directory -Force client/out | Out-Null; New-Item client/out/QLClient.dll, client/out/QLStart.exe -ItemType File -Force | Out-Null
       - run: dotnet build launcher -c Release
       - shell: pwsh
         run: |

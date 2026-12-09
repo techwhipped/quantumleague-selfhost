@@ -233,6 +233,7 @@ test('admin accounts: own username and password, first account only from this PC
 test('admin: the first account is made on the page, from this PC only', async (t) => {
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ql-first-'));
+  fs.writeFileSync(path.join(dir, 'catalog.json'), CATALOG);   // its own item list: CI has no backend/data
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ agentKey: 'k' }));
   const b = createServer({ dir });
   await new Promise((d) => b.server.listen(0, '127.0.0.1', d));
